@@ -1,0 +1,173 @@
+/* React structure over the preview cascade. Keep overrides inside work package C. */
+.context-fidelity .context-directory .cx-avatar-fallback svg {
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+  stroke: none;
+}
+.context-directory .cx-directory-heading { padding-right: 34px; }
+.context-directory .cx-directory-toolbar button { flex-shrink: 0; }
+.context-fidelity .context-history-heading { align-items: center; gap: 16px; }
+.context-history-heading > h2 { flex-shrink: 0; }
+.context-scope-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  min-width: 0;
+  flex-shrink: 0;
+}
+.context-scope-controls > .account-icon { width: 32px; height: 32px; color: var(--muted); }
+.context-scope-controls .context-persona-select { width: clamp(112px, 10vw, 164px); min-width: 0; }
+.context-reading-select > summary[aria-disabled="true"] { cursor: default; color: var(--muted); }
+.context-reading-select > summary[aria-disabled="true"]:hover { border-color: var(--line); }
+.context-fidelity .context-reading-select { font: 400 14px/21px var(--font-ui); }
+.context-fidelity .context-reading-select > summary { min-height: 39px; padding: 8px 14px; }
+.context-fidelity .context-reading-select .reading-select-options > button { min-height: 40px; }
+.context-fidelity .context-persona-select .reading-select-options { left: auto; min-width: max(100%, 180px); max-width: min(320px, 80vw); }
+.context-fidelity .context-reading-select .reading-select-options > button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.context-reading-select:not([open]) > .reading-select-options { display: none; }
+.context-reading-select > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.context-fidelity .context-page-position { display: inline-flex; align-items: center; }
+.context-fidelity .context-load-older { align-self: center; margin-top: 8px; background: transparent; border-color: transparent; color: var(--muted); }
+.context-fidelity .cx-message-stamp { flex-wrap: wrap; }
+.context-fidelity .cx-message-stamp time { white-space: normal; }
+.context-fidelity .cx-message-actions > button:disabled { background: transparent; color: var(--disabled-ink, var(--muted)); }
+.context-fidelity .context-save-interval { width: 32px; min-height: 32px; padding: 5px; }
+
+/* The memory page is its own reading editor, not a reused context core panel. */
+.workspace[data-view="memory"] .context-fidelity .context-memory .refined-memory-toolbar {
+  min-height: 49px;
+  padding-bottom: 8px;
+  gap: 12px 20px;
+}
+.context-memory .refined-memory-toolbar > .reading-select { margin-left: auto; }
+.context-memory .refined-memory-toolbar > .reading-select + .context-scope-controls { margin-left: 0; }
+.workspace[data-view="memory"] .context-fidelity .context-memory .refined-memory-editor {
+  display: block;
+  flex: none;
+  width: 100%;
+  max-width: 1040px;
+  height: clamp(220px, 28dvh, 280px);
+  min-height: 200px;
+  margin-top: 20px;
+  padding: 18px 20px;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--surface) 65%, transparent);
+  color: var(--ink);
+  font: 400 var(--reading-body-size, 16px)/1.95 var(--font-ui);
+}
+.workspace[data-view="memory"] .context-fidelity .context-memory .refined-memory-editor:focus-visible {
+  padding: 18px 20px;
+  border-color: var(--accent);
+  outline: 2px solid color-mix(in srgb, var(--accent) 32%, transparent) !important;
+  outline-offset: 2px;
+  box-shadow: none;
+}
+.context-memory .refined-memory-editor:disabled,
+.context-fidelity .cx-core-editor:disabled { opacity: 1; -webkit-text-fill-color: var(--muted); }
+.context-memory .refined-memory-entry p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.context-memory .refined-segments button:disabled { background: transparent; color: var(--disabled-ink, var(--muted)); }
+.context-memory .production-notice { margin-top: 12px; }
+
+.context-worldbook .reading-book-tools { flex-wrap: wrap; }
+.context-worldbook .reading-book-tools .context-scope-controls { margin-left: 0; }
+.context-worldbook .field > span { font-size: 14px; color: var(--muted); }
+.context-worldbook .quiet-menu-items { z-index: 15; }
+.context-worldbook .quiet-menu-items > .button { display: flex; justify-content: flex-start; width: 100%; }
+.context-worldbook .context-menu-separator { height: 1px; margin: 5px 4px; background: var(--line); }
+.context-worldbook .lib-book-title { overflow-wrap: anywhere; }
+
+/* Normal preview dialogs have a single 28px inset, not nested 26px paddings. */
+dialog.production-dialog.context-fidelity-dialog {
+  width: min(560px, calc(100vw - 40px));
+  max-height: calc(100dvh - 70px);
+  padding: 28px !important;
+  overflow: auto;
+  border-radius: 14px !important;
+  background: var(--surface) !important;
+  color: var(--ink);
+}
+.context-fidelity-dialog > form { max-height: none; min-width: 0; }
+.context-fidelity-dialog .dialog-heading { padding: 0; margin: 0 0 25px; border: 0; gap: 16px; }
+.context-fidelity-dialog .dialog-heading h2 { font: 500 18px/1.5 var(--font-ui); }
+.context-fidelity-dialog fieldset.production-dialog-body { display: block; padding: 0; margin: 0; border: 0; min-width: 0; overflow: visible; }
+.context-fidelity-dialog .dialog-actions { padding: 0; margin: 25px 0 0; border: 0; }
+.context-fidelity-dialog .dialog-note { font-size: 13px; line-height: 1.9; color: var(--muted); }
+.context-fidelity-dialog .field:last-child { margin-bottom: 0; }
+.context-fidelity-dialog .field > span { font-size: 13px; }
+.context-fidelity-dialog .production-notice { margin-top: 14px; }
+.context-fidelity-dialog .cx-backup-summary { display: flex; flex-wrap: wrap; gap: 12px; font-size: 13px; color: var(--muted); }
+.context-fidelity-dialog strong { overflow-wrap: anywhere; }
+dialog.context-fidelity-dialog.context-message-dialog { width: min(740px, calc(100vw - 48px)); }
+.context-message-dialog .cx-dialog-message-meta { justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.context-message-dialog .cx-message-editor { width: 100%; min-height: 300px; height: min(48dvh, 520px); padding: 16px; resize: vertical; font: 400 14px/1.9 var(--font-ui); }
+dialog.context-fidelity-dialog.context-contact-confirm { width: min(420px, calc(100vw - 32px)); }
+.context-worldbook-options .context-reading-select .reading-select-options { z-index: 20; }
+
+/* Match contact-manager.js: 480px modal, full-width single-line rows, stacked groups. */
+dialog.production-dialog.context-contact-manager {
+  width: min(480px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 40px);
+  padding: 0 !important;
+  overflow: hidden;
+  border: 1px solid var(--line) !important;
+  border-radius: 16px !important;
+  background: var(--surface) !important;
+  color: var(--ink);
+  box-shadow: 0 24px 70px #10162430;
+}
+.context-contact-manager > form { width: 100%; max-height: calc(100dvh - 42px); }
+.context-contact-manager .dialog-heading {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 17px 20px 15px 24px;
+  margin: 0;
+  border-bottom: 1px solid var(--line);
+}
+.context-contact-manager .dialog-heading h2 { min-width: 0; font: 500 18px/1.5 var(--font-ui); overflow-wrap: anywhere; }
+.context-contact-manager .dialog-heading .icon-button { width: 36px; height: 36px; border-radius: 8px; }
+.context-contact-manager fieldset.production-dialog-body.profile-dialog-body { display: block; padding: 18px 20px; min-width: 0; min-height: 0; margin: 0; border: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.context-contact-manager .profile-manager-toolbar input { min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; background: var(--surface); color: var(--ink); font-size: 13px; }
+.context-contact-manager .profile-item-list { display: flex; flex-direction: column; width: 100%; max-height: none; overflow: visible; }
+.context-contact-manager .profile-list-row { display: flex; align-items: center; width: 100%; min-height: 62px; padding: 10px 12px; gap: 12px; }
+.context-contact-manager .context-contact-identity { display: block; min-width: 0; padding: 0; border: 0; border-radius: 0; background: transparent; text-align: left; }
+.context-contact-manager .context-contact-identity:disabled { background: transparent !important; color: inherit; }
+.context-contact-manager .context-contact-identity:hover:not(:disabled) { color: var(--accent); }
+.context-contact-manager .context-manual-contact { display: flex; margin: 6px auto 0; padding: 7px 12px; border-color: transparent; background: transparent; color: var(--muted); }
+.context-contact-manager .dialog-actions { display: flex; flex-shrink: 0; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; padding: 16px 23px; margin: 0; border-top: 1px solid var(--line); }
+.context-contact-manager::backdrop, .context-fidelity-dialog::backdrop { background: #080c1459; backdrop-filter: none; }
+
+@media (max-width: 1100px) {
+  .context-fidelity .context-history-heading { flex-wrap: wrap; gap: 8px 12px; }
+  .context-memory .context-scope-controls { margin-left: auto; }
+  .context-worldbook .reading-book-tools { justify-content: flex-start; }
+}
+@media (max-width: 700px) {
+  .context-worldbook .reading-book-tools { flex-basis: 100%; }
+  .context-worldbook .reading-book-tools .context-scope-controls { margin-left: auto; }
+  .context-fidelity-dialog.context-message-dialog .cx-message-editor { min-height: 250px; }
+  dialog.production-dialog.context-fidelity-dialog { padding: 23px !important; }
+}
+@media (max-width: 560px) {
+  .context-contact-manager .dialog-heading { padding: 14px 14px 13px 18px; }
+  .context-contact-manager fieldset.production-dialog-body.profile-dialog-body { padding: 14px; }
+  .context-contact-manager .dialog-actions { padding: 14px 17px; }
+  .context-contact-manager .profile-manager-toolbar { flex-wrap: wrap; }
+  .context-contact-manager .profile-manager-toolbar input { flex-basis: 100%; width: 100%; }
+  .context-contact-manager .profile-manager-toolbar > input + button { margin-left: auto; }
+  .context-contact-manager .profile-list-row { padding-inline: 10px; gap: 10px; }
+}
+@media (max-height: 650px) {
+  dialog.production-dialog.context-contact-manager { max-height: calc(100dvh - 24px); }
+  .context-contact-manager > form { max-height: calc(100dvh - 26px); }
+  .context-contact-manager .dialog-heading { padding-block: 10px; }
+  .context-contact-manager fieldset.production-dialog-body.profile-dialog-body { padding-block: 12px; }
+  .context-contact-manager .dialog-actions { padding-block: 10px; }
+}

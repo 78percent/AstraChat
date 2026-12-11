@@ -78,7 +78,7 @@ class ProbeCoreTests(unittest.TestCase):
         self.observe([], 10)
         messages = [self.message(self.probe.command + " extra", ui_id="a"),
                     self.message(" " + self.probe.command, ui_id="b"),
-                    self.message("三叶 桌面测试 other_nonce", ui_id="c")]
+                    self.message("小鲸鱼 桌面测试 other_nonce", ui_id="c")]
         self.assertFalse(self.observe(messages, 11))
 
     def test_missing_id_or_sender_does_not_admit(self):

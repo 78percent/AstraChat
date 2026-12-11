@@ -1,4 +1,4 @@
-"""只读汇总角色发言策略和服务端首回执；不读正文、凭据或连接 QQ。"""
+"""只读汇总个人微信的发言策略和服务端首回执。"""
 
 from __future__ import annotations
 
@@ -16,9 +16,7 @@ import tempfile
 from typing import Any
 
 
-LEDGER = Path("runtime/astrbot/plugin_data/astrbot_plugin_roleplay_gateway/receipts.sqlite3")
-WECHAT_LEDGER = LEDGER.parent / "weixin" / "receipts.sqlite3"
-NATIVE_LEDGER = LEDGER.parent / "native" / "receipts.sqlite3"
+NATIVE_LEDGER = Path("runtime/astrbot/plugin_data/astrbot_plugin_roleplay_gateway/native/receipts.sqlite3")
 RECEIPT_FIELDS = {
     "platform_id", "incoming_message_id", "purpose", "status", "reason",
     "received_at", "started_at", "first_ack_at", "confirmed_segments",
@@ -189,8 +187,8 @@ def _columns(db: sqlite3.Connection, table: str) -> set[str]:
 
 
 def build_report(root: Path, *, since: float | None = None,
-                 until: float | None = None, channel: str = "qq") -> dict:
-    if channel not in {"qq", "wechat", "wechat_native"}:
+                 until: float | None = None, channel: str = "wechat_native") -> dict:
+    if channel != "wechat_native":
         raise ReportError("invalid_channel")
     for value in (since, until):
         if value is not None and (_number(value) is None or value < 0):
@@ -198,7 +196,7 @@ def build_report(root: Path, *, since: float | None = None,
     if since is not None and until is not None and since >= until:
         raise ReportError("invalid_time_window")
     root = root.resolve()
-    path = (root / {"qq": LEDGER, "wechat": WECHAT_LEDGER, "wechat_native": NATIVE_LEDGER}[channel]).resolve()
+    path = (root / NATIVE_LEDGER).resolve()
     if not path.is_relative_to(root):
         raise ReportError("ledger_outside_project")
     if not path.is_file():
@@ -244,9 +242,7 @@ def build_report(root: Path, *, since: float | None = None,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "scope": "read_only_roleplay_receipts_server_ack_metadata",
         "channel": channel,
-        "acceptance_evidence": {"qq": "platform_message_receipt",
-                                "wechat": "api_accepted_without_platform_message_id",
-                                "wechat_native": "native_completion_without_platform_message_id"}[channel],
+        "acceptance_evidence": "native_completion_without_platform_message_id",
         "window": {"received_at_from_inclusive": since, "received_at_until_exclusive": until},
         "denominator": "deduplicated_claimed_receipts_with_purpose_roleplay",
         "excluded_all_time_counts": dict(zip(
@@ -254,8 +250,7 @@ def build_report(root: Path, *, since: float | None = None,
             (int(value or 0) for value in excluded))),
         **summary,
         "evidence_limits": {
-            "latency": ("original_ingress_to_first_confirmed_platform_ack" if channel == "qq"
-                        else "original_ingress_to_first_native_api_acceptance"),
+            "latency": "original_ingress_to_first_native_api_acceptance",
             "ack_time_missing_until_outcome_settlement_or_after_crash": True,
             "active_unanswered_counts_are_provisional": True,
             "no_ack_latency_stays_in_rate_denominator": True,
@@ -274,7 +269,7 @@ def build_report(root: Path, *, since: float | None = None,
         "read_only": True,
         "chat_body_read_or_exported": False,
         "credentials_read_or_exported": False,
-        "network_or_qq_calls": False,
+        "network_calls": False,
     }
 
 
@@ -298,14 +293,14 @@ def _host_requires_runtime() -> bool:
 
 
 def build_runtime_report(root: Path, *, since: float | None = None,
-                         until: float | None = None, channel: str = "qq") -> dict:
+                         until: float | None = None, channel: str = "wechat_native") -> dict:
     """Run the same metadata-only reader beside the writer, without host SQLite.
 
     Source travels on stdin; no code or database copies are written. Compose
     exec selects the existing AstrBot service and never starts/restarts it.
     Docker stderr/stdout errors are deliberately not echoed to the user.
     """
-    if channel not in {"qq", "wechat", "wechat_native"}:
+    if channel != "wechat_native":
         raise ReportError("invalid_channel")
     if (any(value is not None and (_number(value) is None or value < 0) for value in (since, until))
             or (since is not None and until is not None and since >= until)):
@@ -318,9 +313,7 @@ def build_runtime_report(root: Path, *, since: float | None = None,
         "scope = {'__name__': '_reply_pacing_runtime', '__file__': '/reply_pacing_runtime.py'}\n"
         "try:\n"
         f"    exec(compile({source!r}, '<reply-pacing-runtime>', 'exec'), scope)\n"
-        "    scope['LEDGER'] = Path('plugin_data/astrbot_plugin_roleplay_gateway/receipts.sqlite3')\n"
-        "    scope['WECHAT_LEDGER'] = scope['LEDGER'].parent / 'weixin' / 'receipts.sqlite3'\n"
-        "    scope['NATIVE_LEDGER'] = scope['LEDGER'].parent / 'native' / 'receipts.sqlite3'\n"
+        "    scope['NATIVE_LEDGER'] = Path('plugin_data/astrbot_plugin_roleplay_gateway/native/receipts.sqlite3')\n"
         f"    result = scope['build_report'](Path('/AstrBot/data'), **{options!r})\n"
         "    print(json.dumps(result, ensure_ascii=False, allow_nan=False))\n"
         "except Exception:\n"
@@ -348,7 +341,7 @@ def build_runtime_report(root: Path, *, since: float | None = None,
                        "window", "denominator", "excluded_all_time_counts", "counts", "rates",
                        "selected_first_ack_seconds", "all_first_ack_seconds", "diagnostics",
                        "evidence_limits", "read_only", "chat_body_read_or_exported",
-                       "credentials_read_or_exported", "network_or_qq_calls"}
+                       "credentials_read_or_exported", "network_calls"}
     if (not isinstance(result, dict) or set(result) != expected_fields
             or result.get("ok") is not True or result.get("channel") != channel
             or result.get("read_only") is not True
@@ -399,7 +392,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--runtime", action="store_true", help="在运行中的 AstrBot 容器内只读统计；Windows 必须使用")
-    parser.add_argument("--channel", choices=("qq", "wechat", "wechat_native"), default="qq")
+    parser.add_argument("--channel", choices=("wechat_native",), default="wechat_native")
     parser.add_argument("--since", type=parse_time, help="入站起点，含边界；ISO 8601 带时区")
     parser.add_argument("--until", type=parse_time, help="入站终点，不含边界；ISO 8601 带时区")
     parser.add_argument("--report", type=Path, help="可选：只允许保存到本项目 reports 目录内")

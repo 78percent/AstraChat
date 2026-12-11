@@ -20,6 +20,7 @@ def main():
                 value = json.loads(response.read(8 * 1024 * 1024))
         except urllib.error.HTTPError as exc:
             value = json.loads(exc.read(4096))
+            value['httpStatus'] = exc.code
         print(json.dumps(value, ensure_ascii=True))
     except Exception:
         print(json.dumps({'ok': False, 'error': 'management_unavailable'}))

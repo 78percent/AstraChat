@@ -35,7 +35,7 @@ class ConfigureDeepseekTests(unittest.TestCase):
                        "provider_settings": {"enable": False, "web_search": False,
                                              "computer_use_runtime": "none", "default_personality": "existing"},
                        "untouched": {"label": "preserve"}}
-        self.evidence = {"scope": "official_api_only_no_qq_latency_claim",
+        self.evidence = {"scope": "official_api_only_no_chat_latency_claim",
                          "runtime": "astrbot_container_linux", "models_http_status": 200,
                          "generation_http_status": 200, "requested_model": "deepseek-flash",
                          "actual_model": "deepseek-flash", "authenticated": True,

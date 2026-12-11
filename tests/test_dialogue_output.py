@@ -90,8 +90,30 @@ class DialogueOutputTests(unittest.TestCase):
         with self.assertRaisesRegex(DialogueFormatError, "dialogue_expected_record"):
             DialogueStream().feed(source)
 
-    def test_no_plain_markdown_or_legacy_jsonl_fallback(self):
-        for source in ('你好。', '```json\n' + record("你好。") + '\n```',
+    def test_json_fence_is_removed_at_every_chunk_boundary(self):
+        for opening in ('```json\n', '```\n', '```json\r\n'):
+            source = opening + record('你好。', '我在这里。') + '\n```'
+            for offset in range(len(source) + 1):
+                with self.subTest(opening=opening, offset=offset):
+                    self.assertEqual(self.parse([source[:offset], source[offset:]]), ['你好。', '我在这里。'])
+            self.assertEqual(self.parse(list(source)), ['你好。', '我在这里。'])
+
+    def test_fenced_reply_still_streams_whole_speech_before_closing_fence(self):
+        parser = DialogueStream()
+        self.assertEqual(parser.feed('```json\n{"speech":["你好。",'), ('你好。',))
+        self.assertEqual(parser.feed('"再见。"]}\n```'), ('再见。',))
+        parser.finish()
+
+    def test_incomplete_or_invalid_fence_is_not_complete(self):
+        for source in ('`', '``', '```json', '```python\n' + record('你好。') + '\n```',
+                       '```json\n' + record('你好。'), '```json\n' + record('你好。') + '\n``',
+                       '```json\n' + record('你好。') + '\n```旁白',
+                       '```json\n```json\n' + record('你好。') + '\n```'):
+            with self.subTest(source=source), self.assertRaises(DialogueFormatError):
+                self.parse(list(source))
+
+    def test_no_plain_prose_or_legacy_jsonl_fallback(self):
+        for source in ('你好。',
                        '$' + record("你好。"), '[' + record("你好。") + ']',
                        '{"speech":"你好。"}', '{"speech":"第一句。"}\n{"speech":"第二句。"}'):
             with self.subTest(source=source):

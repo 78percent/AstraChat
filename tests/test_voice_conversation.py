@@ -29,7 +29,7 @@ def settings():
 
 def raw(**changes):
     value = dict(type=1, receiver=b"wxid_bot", sender=b"123@chatroom", native_message_id=1,
-                 sequence=1, text="wxid_member:\n三叶你好".encode(), mention_source=b"")
+                 sequence=1, text="wxid_member:\n小鲸鱼你好".encode(), mention_source=b"")
     return SimpleNamespace(**{**value, **changes})
 
 

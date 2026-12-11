@@ -169,6 +169,8 @@ class RunnerTests(unittest.TestCase):
         self.assertNotIn("send", self.transport.calls)
         self.assertEqual(self.transport.calls[-1], "close")
         self.assertNotIn("private socket", json.dumps(result))
+        self.assertEqual(result["error_type"], "ConnectionError")
+        self.assertTrue(result["error_location"].startswith("send:"))
 
     def test_voice_preparation_keeps_polling_and_dispatches_once_on_owner_thread(self):
         from scripts.wechat_voice_bridge import VoiceBridge

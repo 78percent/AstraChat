@@ -2,3 +2,6 @@
 --index-url https://pypi.tuna.tsinghua.edu.cn/simple
 regex==2026.9.29 \
     --hash=sha256:39ab5894d971f9ac68baa6eca5c50387db579cfcacf36ae8df3feceb1815e6d0
+pillow==12.0.0 \
+    --hash=sha256:82240051c6ca513c616f7f9da06e871f61bfd7805f566275841af15015b8f98d \
+    --hash=sha256:b87843e225e74576437fd5b6a4c2205d422754f84a06942cfaf1dc32243e45a8

@@ -1,0 +1,152 @@
+/* Settings-only corrections. Geometry follows settings-redesign.css followed by
+   settings-workspace.css in the approved preview; no shell or other page rules. */
+.workspace[data-view="settings"] .settings-fidelity {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  font: 400 16px/1.75 var(--font-ui);
+}
+.settings-fidelity .rs-settings-form { margin: 0; padding: 0; }
+.workspace[data-view="settings"] .settings-fidelity .rs-section { margin-bottom: 32px; }
+.workspace[data-view="settings"] .settings-fidelity .rs-section > h2,
+.settings-fidelity-dialog .rs-section > h2 {
+  margin: 0 0 16px;
+  padding: 0 0 14px;
+  border-bottom: 1px solid var(--line);
+  font: 400 20px/28px var(--font-heading);
+  letter-spacing: .025em;
+}
+.workspace[data-view="settings"] .settings-fidelity .rs-group { padding: 0; margin: 0; border: 0; }
+.workspace[data-view="settings"] .settings-fidelity .rs-row {
+  display: grid;
+  grid-template-columns: minmax(160px, .6fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 32px;
+  min-height: 60px;
+  padding-block: 8px;
+}
+.workspace[data-view="settings"] .settings-fidelity .rs-control {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  min-width: 0;
+  gap: 10px;
+}
+.workspace[data-view="settings"] .settings-fidelity :is(.rs-label, .rs-row > label, .rs-value, .rs-destination, .link-button, .rs-theme-choice) { font-size: 15px; }
+.workspace[data-view="settings"] .settings-fidelity .rs-endpoint { font: 400 14px/1.6 var(--font-ui); }
+.workspace[data-view="settings"] .settings-fidelity .rs-model-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px 36px;
+}
+.workspace[data-view="settings"] .settings-fidelity .rs-model-field { display: grid; min-width: 0; gap: 10px; font-size: 15px; align-content: start; }
+.workspace[data-view="settings"] .settings-fidelity :is(.rs-model-field input, .rs-control > input, .rs-control > select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: 400 15px/1.5 var(--font-ui);
+}
+.workspace[data-view="settings"] .settings-fidelity input:disabled { color: var(--muted); opacity: .75; cursor: not-allowed; }
+.settings-fidelity .rs-field-note,
+.settings-fidelity .rs-contract-note,
+.settings-fidelity-dialog .rs-contract-note { color: var(--muted); font: 400 13px/1.6 var(--font-ui); }
+/* Keep capability limits accessible without adding rows to the preview grid. */
+.settings-fidelity .rs-field-note,
+.settings-fidelity-dialog .rs-field-note {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.settings-fidelity .rs-contract-note,
+.settings-fidelity-dialog .rs-contract-note { margin: 12px 0 0; }
+.workspace[data-view="settings"] .settings-fidelity .rs-theme-options { max-width: 640px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.workspace[data-view="settings"] .settings-fidelity .rs-theme-swatch { height: 150px; }
+.workspace[data-view="settings"] .settings-fidelity .rs-disclosure > summary { font: 400 20px/28px var(--font-heading); min-height: 56px; }
+.workspace[data-view="settings"] .settings-fidelity .rs-disclosure-body { padding-block: 10px 20px; }
+.settings-fidelity-actions { display: flex; align-items: center; gap: 10px; }
+.settings-fidelity-actions:empty { display: none; }
+.settings-fidelity-actions .rs-quiet-menu > .quiet-menu-items { z-index: 45; min-width: 174px; }
+.settings-fidelity-actions .rs-quiet-menu summary { min-width: 40px; min-height: 40px; }
+.settings-fidelity-actions .button:disabled { color: var(--muted); cursor: not-allowed; }
+.settings-fidelity .rs-quiet-menu .button,
+.settings-fidelity-actions .rs-quiet-menu .button { min-height: 40px; }
+.settings-fidelity-dialog.rs-advanced-dialog {
+  width: min(880px, calc(100vw - 40px));
+  max-width: none;
+  max-height: calc(100dvh - 48px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--bg);
+  color: var(--ink);
+  overflow: hidden;
+}
+.settings-fidelity-dialog::backdrop { background: #080c1466; }
+.settings-fidelity-dialog .rs-advanced-form { display: flex; flex-direction: column; max-height: calc(100dvh - 50px); padding: 0; }
+.settings-fidelity-dialog .rs-advanced-heading,
+.settings-fidelity-dialog .rs-advanced-footer { flex-shrink: 0; }
+.settings-fidelity-dialog .rs-advanced-heading { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 22px 28px; border-bottom: 1px solid var(--line); }
+.settings-fidelity-dialog .rs-advanced-heading h2 { margin: 0; font: 400 24px/32px var(--font-heading); }
+.settings-fidelity-dialog .rs-advanced-heading .icon-button { width: 40px; height: 40px; font-size: 24px; background: transparent; }
+.settings-fidelity-dialog .rs-advanced-body { padding: 24px 28px; overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
+.settings-fidelity-dialog .rs-section { margin-bottom: 30px; }
+.settings-fidelity-dialog .rs-section:last-child { margin-bottom: 0; }
+.settings-fidelity-dialog .rs-generation-scroll { overflow-x: auto; }
+.settings-fidelity-dialog .rs-generation-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.settings-fidelity-dialog .rs-generation-table th { text-align: left; font: 400 14px/1.5 var(--font-ui); }
+.settings-fidelity-dialog .rs-generation-table thead th { color: var(--muted); padding: 0 8px 12px; }
+.settings-fidelity-dialog .rs-generation-table tbody th { color: var(--ink); }
+.settings-fidelity-dialog .rs-generation-table :is(td, tbody th) { padding: 8px; border: 0; }
+.settings-fidelity-dialog .rs-generation-table :is(th, td):first-child { padding-left: 0; width: 23%; }
+.settings-fidelity-dialog .rs-generation-table :is(th, td):last-child { padding-right: 0; }
+.settings-fidelity-dialog input[type="number"] {
+  display: block;
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 12px;
+  font: 400 15px/1.5 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  background: var(--surface);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--ink);
+}
+.settings-fidelity-dialog input:disabled { opacity: .45; }
+.settings-fidelity-dialog .rs-parameter-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 28px; }
+.settings-fidelity-dialog .rs-parameter { display: grid; gap: 8px; font: 400 14px/1.5 var(--font-ui); min-width: 0; }
+.settings-fidelity-dialog .rs-advanced-switch { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin: 0 0 20px; min-height: 40px; font: 400 15px/1.5 var(--font-ui); cursor: pointer; }
+.settings-fidelity-dialog .rs-advanced-footer { display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 18px 28px; border-top: 1px solid var(--line); }
+.settings-fidelity-dialog .rs-advanced-status { flex: 1; min-width: 0; margin: 0; color: var(--danger); font: 400 13px/1.5 var(--font-ui); }
+.settings-fidelity-dialog .rs-advanced-footer .button { min-height: 40px; padding: 8px 20px; font-size: 14px; }
+.settings-fidelity-dialog input:focus-visible,
+.settings-fidelity-actions :is(button, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 700px) {
+  .workspace[data-view="settings"] .settings-fidelity .rs-model-grid { gap: 18px; }
+  .workspace[data-view="settings"] .settings-fidelity .rs-theme-swatch { height: 110px; }
+  .settings-fidelity-dialog.rs-advanced-dialog { width: calc(100vw - 24px); }
+  .settings-fidelity-dialog .rs-advanced-heading,
+  .settings-fidelity-dialog .rs-advanced-footer { padding: 16px 20px; }
+  .settings-fidelity-dialog .rs-advanced-body { padding: 20px; }
+}
+@media (max-width: 520px) {
+  .workspace[data-view="settings"] .settings-fidelity .rs-model-grid { grid-template-columns: minmax(0, 1fr); }
+  .workspace[data-view="settings"] .settings-fidelity .rs-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .workspace[data-view="settings"] .settings-fidelity .rs-control { justify-content: flex-start; }
+  .settings-fidelity-dialog .rs-parameter-grid { grid-template-columns: minmax(0, 1fr); }
+  .settings-fidelity-dialog .rs-generation-table { min-width: 440px; }
+  .settings-fidelity-dialog .rs-advanced-footer { flex-wrap: wrap; }
+  .settings-fidelity-dialog .rs-advanced-status:not(:empty) { flex-basis: 100%; }
+}

@@ -245,7 +245,8 @@ class DesktopStartupTests(unittest.TestCase):
                    SimpleNamespace(returncode=0, stdout="")]
         state = dict(Running=True, StartedAt="2026-10-26T01:02:03.123456789Z")
         with patch.object(launcher, "command", side_effect=replies) as command, \
-                patch.object(launcher, "json_command", side_effect=[dict(Running=False), state]):
+                patch.object(launcher, "json_command", side_effect=[dict(State=dict(Running=False), Mounts=[]), state]), \
+                patch.object(launcher, "require_current_mounts") as validate_mounts:
             self.assertIsInstance(launcher.start_astrbot("docker.exe"), float)
         self.assertEqual([call.args[0] for call in command.call_args_list], [
             ["docker.exe", "compose", "ps", "--all", "--quiet", "astrbot"],
@@ -255,10 +256,12 @@ class DesktopStartupTests(unittest.TestCase):
     def test_running_astrbot_is_inspected_without_redundant_start(self):
         state = dict(Running=True, StartedAt="2026-10-26T01:02:03Z")
         with patch.object(launcher, "command", return_value=SimpleNamespace(returncode=0, stdout="abc123\n")) as command, \
-                patch.object(launcher, "json_command", return_value=state) as inspect:
+                patch.object(launcher, "json_command", return_value=dict(State=state, Mounts=[])) as inspect, \
+                patch.object(launcher, "require_current_mounts") as validate_mounts:
             self.assertIsInstance(launcher.start_astrbot("docker.exe"), float)
         command.assert_called_once_with(["docker.exe", "compose", "ps", "--all", "--quiet", "astrbot"])
-        inspect.assert_called_once_with(["docker.exe", "inspect", "--format", "{{json .State}}", "abc123"])
+        inspect.assert_called_once_with(["docker.exe", "inspect", "--format", "{{json .}}", "abc123"])
+        validate_mounts.assert_called_once_with([])
 
     def test_wait_heartbeat_returns_on_next_heartbeat_without_fixed_delay(self):
         with patch.object(launcher, "native_control", side_effect=[ready_state(1000), ready_state(1000.25)]):

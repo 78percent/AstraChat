@@ -171,7 +171,7 @@ class DatabaseTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix="reply-pacing-report-", dir=ROOT / "tests")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        self.path = self.root / report.LEDGER
+        self.path = self.root / report.NATIVE_LEDGER
         self.path.parent.mkdir(parents=True)
         with closing(sqlite3.connect(self.path)) as db:
             db.executescript("""
@@ -213,20 +213,15 @@ class DatabaseTests(unittest.TestCase):
         self.assertFalse(result["evidence_limits"]["client_visible_delivery_verified"])
         self.assertFalse(result["evidence_limits"]["formal_95_percent_under_ten_seconds_acceptance"])
 
-    def test_wechat_uses_separate_ledger_and_truthful_api_evidence(self):
+    def test_wechat_uses_native_completion_evidence(self):
         self.add(status="API_ACCEPTED")
-        wechat_path = self.root / report.WECHAT_LEDGER
-        wechat_path.parent.mkdir(parents=True)
-        wechat_path.write_bytes(self.path.read_bytes())
-        self.add(status="SENT")
-        result = report.build_report(self.root, channel="wechat")
+        result = report.build_report(self.root)
         self.assertEqual(result["counts"]["valid_wakes"], 1)
         self.assertEqual(result["counts"]["acknowledged"], 1)
         self.assertEqual(result["diagnostics"]["unknown_status"], 0)
-        self.assertEqual(result["acceptance_evidence"], "api_accepted_without_platform_message_id")
+        self.assertEqual(result["acceptance_evidence"], "native_completion_without_platform_message_id")
         self.assertEqual(result["evidence_limits"]["latency"], "original_ingress_to_first_native_api_acceptance")
         self.assertFalse(result["evidence_limits"]["client_visible_delivery_verified"])
-        self.assertEqual(report.build_report(self.root)["counts"]["valid_wakes"], 2)
 
     def test_unknown_report_channel_is_rejected(self):
         with self.assertRaisesRegex(report.ReportError, "^invalid_channel$"):
@@ -328,7 +323,7 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual((self.path.read_bytes(), self.path.stat().st_mtime_ns), before)
         self.assertIn(sqlite3.SQLITE_READ, operations)
         self.assertFalse(result["chat_body_read_or_exported"])
-        self.assertFalse(result["network_or_qq_calls"])
+        self.assertFalse(result["network_calls"])
 
     def run_cli(self, *args):
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -433,7 +428,7 @@ class DatabaseTests(unittest.TestCase):
 
     def test_cli_rejects_runtime_database_and_other_report_locations(self):
         before = self.path.read_bytes()
-        for target in (str(report.LEDGER), "runtime/pacing.json", "reports/../runtime/pacing.json",
+        for target in (str(report.NATIVE_LEDGER), "runtime/pacing.json", "reports/../runtime/pacing.json",
                        "reports/data.sqlite3", "reports", "outside.json"):
             with self.subTest(target=target):
                 code, stdout, stderr = self.run_cli("--report", target)

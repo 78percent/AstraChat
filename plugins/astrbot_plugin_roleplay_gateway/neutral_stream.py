@@ -50,7 +50,7 @@ class StreamSafetyGuard:
 @dataclass
 class _Attempt:
     token: AttemptToken
-    adapter: FailFastOpenAI
+    adapter: FailFastOpenAI | None
     sender: SegmentSender
     runner: StreamReply
     cleanup: asyncio.Task | None = None
@@ -58,7 +58,7 @@ class _Attempt:
 
 
 class NeutralStreamService(GateService):
-    """一个 QQ 输入对应一次中性模型请求；原生模型与历史路径保持关闭。"""
+    """一个输入对应一次中性模型请求；不经过 AstrBot 默认模型或对话历史。"""
     def __init__(
         self, settings: GateSettings, store: ReceiptStore, segment_store: SegmentLedger,
         provider_factory: Callable[[], FailFastOpenAI], *,
@@ -120,6 +120,9 @@ class NeutralStreamService(GateService):
             raise RuntimeError("provider_not_reusable")
         return adapter
 
+    def _reply_adapter(self, event) -> FailFastOpenAI | None:
+        return self._lease_adapter()
+
     async def _admit(self, event: Envelope, sender: Sender) -> str:
         # Claim first so duplicate invalid/blocked inputs cannot evade accounting.
         if not await self.store.claim(event, purpose="roleplay" if self.settings.mode == ROLEPLAY_MODE else "neutral"):
@@ -153,6 +156,7 @@ class NeutralStreamService(GateService):
                    and math.isfinite(received) and received > 0) else 0.0)
         deadline = admitted + max(0.0, self.queue_timeout - age)
         task = asyncio.create_task(self._run_stream(event, sender, deadline), name="neutral-stream-worker")
+        task._native_event = event
         self._workers.add(task)
         task.add_done_callback(lambda done: self._done(done, self._workers))
         return "ACCEPTED"
@@ -193,6 +197,9 @@ class NeutralStreamService(GateService):
     def _release_input(self, event: Envelope) -> None:
         """Release subclass admission metadata on every worker exit."""
 
+    def _input_refs(self, event):
+        return (InputRef(str(event.incoming_message_id), event.sender_id, self.settings.id_kind),)
+
     def _input_work_settled(self, event: Envelope) -> bool:
         """Subclass work outside a model attempt must also retain its permit."""
         return True
@@ -229,12 +236,13 @@ class NeutralStreamService(GateService):
         settled = (bool(done) and not cleanup.cancelled() and cleanup.exception() is None
                    and attempt.sender.pending_sends == 0
                    and attempt.runner.pending_tasks == 0
-                   and attempt.adapter.pending_tasks == 0
-                   and attempt.adapter.reusable is True)
+                   and (attempt.adapter is None or
+                        (attempt.adapter.pending_tasks == 0 and attempt.adapter.reusable is True)))
         if not settled:
             self._block("cleanup_unsettled")
             return
-        self._available.append(attempt.adapter)
+        if attempt.adapter is not None:
+            self._available.append(attempt.adapter)
         self._attempts.remove(attempt)
 
     async def _record(self, event: Envelope, token: AttemptToken, result: ReplyResult | None,
@@ -250,6 +258,8 @@ class NeutralStreamService(GateService):
                 status = "PARTIAL"
         else:
             status = "FAILED"
+        if not uncertain and rows and rows[-1]["reason"] == "wechat_disconnected":
+            reason = "wechat_disconnected"
         first_id = sent[0]["outgoing_message_id"] if sent else None
         await self.store.record_delivery_metrics(event, sent[0]["updated_at"] if sent else None, len(sent))
         await self._finish(event, status, reason, first_id,
@@ -279,7 +289,10 @@ class NeutralStreamService(GateService):
                 locked = True
                 await self._parallel.acquire()
                 parallel = True
-            if self._closing or self.enabled() is not True or self.blocked:
+            native_denied = (self.settings.id_kind == 'wechat_native' and
+                             (event.group_id if event.kind == 'group' else event.sender_id) not in
+                             (self.settings.allowed_group_ids | self.settings.allowed_private_ids))
+            if self._closing or self.enabled() is not True or self.blocked or native_denied:
                 await self.store.transition(event, "ACCEPTED", "ABORTED", "stream_unavailable")
                 return
             if asyncio.get_running_loop().time() >= deadline:
@@ -289,7 +302,7 @@ class NeutralStreamService(GateService):
                 return
             started = True
             token, parts = await self._prepare_prompt(event)
-            adapter = self._lease_adapter()
+            adapter = self._reply_adapter(event)
             self._active_tokens.add(token)
             delivery = SegmentSender(
                 self.segment_store, token, lambda text: sender(event, text), self._current,
@@ -307,11 +320,13 @@ class NeutralStreamService(GateService):
                     return await self._consume_reply_for(event, adapter, parts, on_delta)
                 except ProviderAttemptError as error:
                     code = str(error)
+                    cause = error.__cause__ or error.__context__ or error
                     self._log("provider_attempt_failed", event,
-                              code=code if re.fullmatch(r"[a-z_]{1,100}", code)
+                              error_type=type(cause).__name__,
+                              reason=code if re.fullmatch(r"[a-z_]{1,100}", code)
                               else "provider_request_failed")
                     raise
-            refs = (InputRef(str(event.incoming_message_id), event.sender_id, self.settings.id_kind),)
+            refs = self._input_refs(event)
             result = await attempt.runner.run(
                 produce, lambda text: delivery.send(text, attribution=refs),
                 is_current=lambda: self._current(token),
@@ -387,7 +402,7 @@ class NeutralStreamService(GateService):
         # An uncooperative network callback can still outlive close. Keep both
         # ledgers open and retain this service instead of closing under it.
         if any(attempt.sender.pending_sends or attempt.runner.pending_tasks
-               or attempt.adapter.pending_tasks for attempt in self._attempts):
+               or (attempt.adapter is not None and attempt.adapter.pending_tasks) for attempt in self._attempts):
             self._block("external_work_unsettled")
             raise RuntimeError("neutral_stream_cleanup_unsettled")
         await self._close_external_work()

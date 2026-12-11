@@ -7,7 +7,8 @@ a fabricated WeChat message ID or a recipient delivery receipt.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field
+import base64
+from dataclasses import dataclass, field, replace
 import hmac
 import json
 import math
@@ -16,15 +17,18 @@ import time
 import uuid
 
 from .gate import ApiAccepted, ConfigurationError, DefiniteSendFailure, Envelope
-from .lookup_intent import research_eligible
+from .lookup_intent import continuation_candidate, research_eligible
 
 
 PLATFORM_ID = "wechat-native-sakura"
 PATH = "/wechat-native/ws"
-MAX_FRAME_BYTES = 16384
+MAX_FRAME_BYTES = 12 * 1024 * 1024
+IMAGE_REPLY_MAX_AGE = 420.0
 MAX_EVENT_AGE = 30.0
+RESEARCH_REPLY_MAX_AGE = 360.0
+TEXT_REPLY_MAX_AGE = 180.0  # Match the slow provider's total reply budget.
 VOICE_EVENT_AGE = 300.0
-_ROOM = re.compile(r"[1-9][0-9]{0,117}@chatroom")
+_ROOM = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,117}@chatroom")
 _PERSON = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,126}")
 _SYSTEM = frozenset({"filehelper", "weixin", "fmessage", "newsapp", "floatbottle"})
 _ACK_RESULTS = frozenset({"ACCEPTED", "IGNORED", "DUPLICATE", "INVALID", "REJECTED", "ABORTED", "SKIPPED"})
@@ -102,9 +106,10 @@ class _Connection:
 class NativeBridgeServer:
     def __init__(self, settings, token: str, accept, emit=lambda record: None, *,
                  host: str = "0.0.0.0", port: int = 6198, clock=time.time,
-                 research_enabled: bool = False, voice_enabled: bool = False):
+                 research_enabled: bool = False, voice_enabled: bool = False, image_enabled: bool = False,
+                 permissions_changed=None, account_id='', session_id=''):
         if (settings.platform_id != PLATFORM_ID or settings.id_kind != "wechat_native"
-                or not _person(settings.bot_self_id) or not settings.allowed_group_ids
+                or not _person(settings.bot_self_id)
                 or any(not isinstance(room, str) or _ROOM.fullmatch(room) is None
                        for room in settings.allowed_group_ids)):
             raise ConfigurationError("invalid_native_bridge_identity")
@@ -117,11 +122,16 @@ class NativeBridgeServer:
         if type(research_enabled) is not bool:
             raise ConfigurationError("invalid_native_research_enabled")
         self.settings, self._token = settings, token
+        self.account_id, self.session_id = account_id, session_id
+        self._permissions_changed = permissions_changed
         self._accept, self._emit, self._clock = accept, emit, clock
         self.research_enabled = research_enabled
         if type(voice_enabled) is not bool:
             raise ConfigurationError("invalid_native_voice_enabled")
         self.voice_enabled = voice_enabled
+        if type(image_enabled) is not bool:
+            raise ConfigurationError('invalid_native_image_enabled')
+        self.image_enabled = image_enabled
         self.host, self.port = host, port
         self._runner = self._site = None
         self._connection = None
@@ -129,6 +139,7 @@ class NativeBridgeServer:
         self._closing = False
         self._handlers = set()
         self._send_tasks = set()
+        self._permission_lock = asyncio.Lock()
 
     @property
     def connected(self):
@@ -165,11 +176,13 @@ class NativeBridgeServer:
 
     def _hello(self, value):
         fields = {"type", "version", "platform_id", "self_id", "session"}
-        if (set(value) not in (fields, fields | {'capabilities'})
+        extras = {'account_id', 'session_id'} if self.account_id else set()
+        if (set(value) not in (fields | extras, fields | extras | {'capabilities'})
                 or value.get('capabilities', []) not in ([], ['scheduled_text_v1'])
                 or value.get("type") != "hello" or type(value.get("version")) is not int
                 or value["version"] != 1 or value.get("platform_id") != PLATFORM_ID
                 or value.get("self_id") != self.settings.bot_self_id
+                or (self.account_id and (value.get('account_id') != self.account_id or value.get('session_id') != self.session_id))
                 or not _uuid(value.get("session"))):
             raise ValueError("native_hello_invalid")
         return value["session"]
@@ -192,7 +205,7 @@ class NativeBridgeServer:
                 raise ValueError("native_hello_required")
             hello = _object(message.data)
             client_session = self._hello(hello)
-            connection = _Connection(ws, uuid.uuid4().hex, client_session)
+            connection = _Connection(ws, self.session_id or uuid.uuid4().hex, client_session)
             connection.scheduled = hello.get('capabilities') == ['scheduled_text_v1']
             self._connection = connection
             self._connecting = False
@@ -228,19 +241,86 @@ class NativeBridgeServer:
         async with connection.writes:
             if self._closing or connection.closed or self._connection is not connection:
                 raise RuntimeError("native_connection_closed")
+            if value.get('type') in {'send', 'commit_voice', 'prepare_voice', 'scheduled_send'}:
+                peer = value.get('room')
+                if not self._allows(peer):
+                    raise DefiniteSendFailure('native_permission_revoked')
+                if value['type'] != 'scheduled_send':
+                    binding = connection.events.get(value.get('reply_to'))
+                    if binding is None or not binding.admitted:
+                        raise DefiniteSendFailure('native_permission_revoked')
             await connection.ws.send_json(packet)
+
+    def _allows(self, peer):
+        return peer in (self.settings.allowed_group_ids | self.settings.allowed_private_ids)
+
+    async def _permissions(self, connection, value):
+        async with self._permission_lock:
+            try:
+                await self._install_permissions(connection, value)
+            except Exception:
+                self._log('permissions_rejected')
+                await self._disconnect(connection)
+
+    async def _install_permissions(self, connection, value):
+        if (set(value) != {'type', 'session', 'account_id', 'session_id', 'revision', 'groups', 'private_ids'}
+                or value['account_id'] != self.account_id or value['session_id'] != self.session_id
+                or not _uuid(value['revision']) or not isinstance(value['groups'], list)
+                or any(not isinstance(peer, str) or _ROOM.fullmatch(peer) is None for peer in value['groups'])
+                or not isinstance(value['private_ids'], list)
+                or any(not _person(peer) or peer == self.settings.bot_self_id for peer in value['private_ids'])):
+            raise ValueError('native_permissions_invalid')
+        new = replace(self.settings, allowed_group_ids=frozenset(value['groups']),
+                      allowed_private_ids=frozenset(value['private_ids']))
+        removed = set()
+        admissions = []
+        async with connection.writes:
+            old = self.settings
+            self.settings = new
+            removed_peers = (old.allowed_group_ids | old.allowed_private_ids) - (new.allowed_group_ids | new.allowed_private_ids)
+            # Revoke each original binding permanently. Re-enabling accepts new inputs only.
+            for binding in connection.events.values():
+                event = binding.event
+                peer = event.group_id if event.kind == 'group' else event.sender_id
+                if peer in removed_peers:
+                    binding.admitted = False
+                    removed.add(event.session)
+                    task = getattr(binding, 'admission', None)
+                    if task is not None and not task.done():
+                        task.cancel()
+                        admissions.append(task)
+                    future = event.image_future
+                    if future is not None and not future.done():
+                        future.set_result((b'', 'image_permission_revoked'))
+        # Include idle targets so scheduled work is also discarded.
+        for peer in removed_peers:
+            kind = 'group' if peer in old.allowed_group_ids else 'private'
+            removed.add(f'{self.settings.platform_id}:{kind}:{peer}')
+        if admissions:
+            await asyncio.gather(*admissions, return_exceptions=True)
+        if self._permissions_changed is not None:
+            await self._permissions_changed(new, removed, value['revision'])
+        # Await already-issued receipts before claiming the removal applied.
+        inflight = tuple(self._send_tasks)
+        if inflight:
+            await asyncio.gather(*inflight, return_exceptions=True)
+        await self._write(connection, {'type': 'permissions_ack', 'account_id': self.account_id,
+                                      'session_id': self.session_id, 'revision': value['revision']})
 
     def _event(self, value):
         expected = {"type", "session", "id", "room", "sender", "text", "mentions", "received_at"}
-        if set(value) not in (expected, expected | {"kind", "input_modality"}) or value.get("type") != "event" or not _message_id(value.get("id")):
+        image = value.get('input_modality') == 'image'
+        fields = set(value) - ({'image_data', 'image_mime', 'image_error', 'image_pending'} if image else set())
+        if fields not in (expected, expected | {"kind", "input_modality"}) or value.get("type") != "event" or not _message_id(value.get("id")):
             raise ValueError("native_event_invalid")
         room, sender = value.get("room"), value.get("sender")
         kind, modality = value.get("kind", "group"), value.get("input_modality", "text")
-        if (kind not in ("group", "private") or modality not in ("text", "voice")
+        if (kind not in ("group", "private") or modality not in ("text", "voice", "image")
+                or (image and not self.image_enabled)
                 or (modality == "voice" and not self.voice_enabled)
                 or (kind == "group" and (not isinstance(room, str) or _ROOM.fullmatch(room) is None
                                          or room not in self.settings.allowed_group_ids))
-                or (kind == "private" and (room != sender or sender not in self.settings.admin_private_ids))
+                or (kind == "private" and (room != sender or sender not in self.settings.allowed_private_ids))
                 or not _person(sender) or sender == self.settings.bot_self_id):
             raise ValueError("native_event_identity_invalid")
         text, mentions = value.get("text"), value.get("mentions")
@@ -254,14 +334,52 @@ class NativeBridgeServer:
                 or not math.isfinite(received) or received <= 0
                 or not -2 <= self._clock() - received <= MAX_EVENT_AGE):
             raise ValueError("native_event_expired")
+        image_data, image_error = self._image_payload(value) if image else (b'', '')
         return Envelope(platform_id=PLATFORM_ID, bot_self_id=self.settings.bot_self_id,
                         sender_id=sender, incoming_message_id=value["id"], kind=kind,
                         group_id=room if kind == "group" else None, text=text, mentions=tuple(mentions),
-                        received_at=float(received), input_modality=modality)
+                        received_at=float(received), input_modality=modality,
+                        image_data=image_data, image_error=image_error)
+
+    @staticmethod
+    def _image_payload(value):
+        data, mime, error = value.get('image_data'), value.get('image_mime'), value.get('image_error', '')
+        if (not isinstance(data, str) or len(data) > 12 * 1024 * 1024 or
+                mime not in ('', 'image/png', 'image/jpeg', 'image/webp', 'image/gif') or
+                not isinstance(error, str) or (error and not re.fullmatch('[a-z_]{1,80}', error)) or
+                type(value.get('image_pending', False)) is not bool):
+            raise ValueError('native_image_invalid')
+        try:
+            decoded = base64.b64decode(data, validate=True)
+        except ValueError:
+            raise ValueError('native_image_invalid') from None
+        if len(decoded) > 8 * 1024 * 1024 or (decoded and (not mime or error)):
+            raise ValueError('native_image_invalid')
+        return decoded, error
 
     async def _frame(self, connection, value):
         if connection.closed or self._connection is not connection or value.get("session") != connection.session:
             raise ValueError("native_session_mismatch")
+        if value.get('type') == 'permissions':
+            task = asyncio.create_task(self._permissions(connection, value), name='native-permissions')
+            self._handlers.add(task)
+            task.add_done_callback(self._handlers.discard)
+            return
+        if value.get('type') == 'image_ready':
+            if set(value) != {'type', 'session', 'id', 'room', 'sender', 'image_data', 'image_mime', 'image_error'}:
+                raise ValueError('native_image_invalid')
+            binding = connection.events.get(value.get('id'))
+            if binding is None:
+                return
+            original = binding.event
+            if (original.input_modality != 'image' or original.sender_id != value['sender'] or
+                    (original.group_id if original.kind == 'group' else original.sender_id) != value['room']):
+                raise ValueError('native_image_identity_invalid')
+            result = self._image_payload(value)
+            future = original.image_future
+            if future is not None and not future.done():
+                future.set_result(result)
+            return
         if value.get("type") == "voice_prepared":
             if (set(value) != {"type", "session", "request_id", "status"}
                     or not _uuid(value.get("request_id")) or value.get("status") not in {"ready", "fallback"}):
@@ -282,6 +400,8 @@ class NativeBridgeServer:
                 pending.set_result(value["status"])
             return
         event = self._event(value)
+        if value.get('image_pending'):
+            event = replace(event, image_future=asyncio.get_running_loop().create_future())
         now = self._clock()
         connection.events = {key: binding for key, binding in connection.events.items()
                              if binding.expires_at > binding.estimated_host_now(now)
@@ -294,10 +414,13 @@ class NativeBridgeServer:
             await self._write(connection, {"type": "event_ack", "id": event.incoming_message_id,
                                           "result": "REJECTED"})
             return
-        binding = _Binding(event, event.received_at + (VOICE_EVENT_AGE if self.voice_enabled else MAX_EVENT_AGE), now,
-                           research=self.research_enabled and research_eligible(event.text))
+        research = self.research_enabled and research_eligible(event.text)
+        max_age = (IMAGE_REPLY_MAX_AGE if event.input_modality == 'image' else RESEARCH_REPLY_MAX_AGE
+                   if research else VOICE_EVENT_AGE if self.voice_enabled else TEXT_REPLY_MAX_AGE)
+        binding = _Binding(event, event.received_at + max_age, now, research=research)
         connection.events[event.incoming_message_id] = binding
         task = asyncio.create_task(self._admit(connection, binding), name="native-bridge-admission")
+        binding.admission = task
         connection.admissions.add(task)
         task.add_done_callback(connection.admissions.discard)
 
@@ -306,6 +429,12 @@ class NativeBridgeServer:
             # The closure cannot switch to a later transport session.
             await binding.ready.wait()
             return await self._send(connection, binding, item, text)
+        if self.research_enabled and continuation_candidate(binding.event.text):
+            def use_research_profile():
+                # Topic resolution in the admitted service selected this input.
+                binding.research = True
+                binding.expires_at = max(binding.expires_at, binding.event.received_at + RESEARCH_REPLY_MAX_AGE)
+            bound_send.use_research_profile = use_research_profile
         if self.voice_enabled:
             async def prepare(item, text):
                 await binding.ready.wait()
@@ -343,12 +472,12 @@ class NativeBridgeServer:
         if (not binding.admitted or not isinstance(item, Envelope)
                 or any(getattr(item, key) != getattr(original, key) for key in identity)
                 or (item.kind == "group" and item.group_id not in self.settings.allowed_group_ids)
-                or (item.kind == "private" and item.sender_id not in self.settings.admin_private_ids)
+                or (item.kind == "private" and item.sender_id not in self.settings.allowed_private_ids)
                 or not isinstance(text, str) or not text.strip() or "\0" in text
                 or len(text.encode("utf-8")) > 1023):
             raise DefiniteSendFailure("native_send_invalid")
         estimated_host_now = binding.estimated_host_now(self._clock())
-        deadline = original.received_at + (VOICE_EVENT_AGE if voice else MAX_EVENT_AGE)
+        deadline = original.received_at + (IMAGE_REPLY_MAX_AGE if original.input_modality == 'image' else RESEARCH_REPLY_MAX_AGE if binding.research else VOICE_EVENT_AGE if voice else TEXT_REPLY_MAX_AGE)
         if estimated_host_now >= deadline:
             raise DefiniteSendFailure("native_reply_expired")
         if self._closing or connection.closed or self._connection is not connection:
@@ -392,8 +521,8 @@ class NativeBridgeServer:
         request_id = uuid.uuid4().hex
         pending = asyncio.get_running_loop().create_future()
         connection.pending[request_id] = pending
-        task = asyncio.current_task()
-        self._send_tasks.add(task)
+        completed = asyncio.get_running_loop().create_future()
+        self._send_tasks.add(completed)
         expires_at = min(deadline, estimated_host_now + self.settings.send_timeout_seconds)
         try:
             packet = {"type": "send", "request_id": request_id,
@@ -428,21 +557,25 @@ class NativeBridgeServer:
                 pending.cancel()
             elif not pending.cancelled():
                 pending.exception()  # Consume a simultaneous disconnect exception.
-            self._send_tasks.discard(task)
+            if not completed.done():
+                completed.set_result(None)
+            self._send_tasks.discard(completed)
 
     async def send_scheduled(self, kind, peer, text, run_id, task_id):
+        # Explicit operator-created schedules are separate from inbound @ admission.
+        # The authenticated bridge and current conversation allowlist still apply.
         connection = self._connection
         if (self._closing or not self.settings.enabled or connection is None or connection.closed
                 or not connection.scheduled or not _uuid(run_id) or not _uuid(task_id)
                 or run_id in connection.pending or not isinstance(text, str) or not text.strip()
                 or len(text) > 125 or '\0' in text
                 or kind not in ('group', 'private')
-                or peer not in (self.settings.allowed_group_ids if kind == 'group' else self.settings.admin_private_ids)):
+                or peer not in (self.settings.allowed_group_ids if kind == 'group' else self.settings.allowed_private_ids)):
             raise DefiniteSendFailure('scheduled_send_unavailable')
         pending = asyncio.get_running_loop().create_future()
         connection.pending[run_id] = pending
-        task = asyncio.current_task()
-        self._send_tasks.add(task)
+        completed = asyncio.get_running_loop().create_future()
+        self._send_tasks.add(completed)
         try:
             await self._write(connection, {'type': 'scheduled_send', 'request_id': run_id, 'task_id': task_id,
                 'room': peer, 'text': text, 'expires_at': time.time() + 8})
@@ -462,9 +595,15 @@ class NativeBridgeServer:
                 pending.cancel()
             elif not pending.cancelled():
                 pending.exception()
-            self._send_tasks.discard(task)
+            if not completed.done():
+                completed.set_result(None)
+            self._send_tasks.discard(completed)
 
     async def _disconnect(self, connection):
+        for binding in connection.events.values():
+            future = binding.event.image_future
+            if future is not None and not future.done():
+                future.set_result((b'', 'image_disconnected'))
         connection.closed = True
         if self._connection is connection:
             self._connection = None

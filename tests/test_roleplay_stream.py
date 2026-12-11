@@ -22,7 +22,7 @@ from plugins.astrbot_plugin_roleplay_gateway.memory_store import MemoryStore, Me
 from plugins.astrbot_plugin_roleplay_gateway.neutral_stream import StreamSafetyGuard
 from plugins.astrbot_plugin_roleplay_gateway.persona import PersonaSnapshot
 from plugins.astrbot_plugin_roleplay_gateway import provider_gate as pg
-from plugins.astrbot_plugin_roleplay_gateway.qq_text import format_qq_bubble
+from plugins.astrbot_plugin_roleplay_gateway.bubble_text import format_bubble
 from plugins.astrbot_plugin_roleplay_gateway.roleplay_stream import ROLEPLAY_BOUNDARY, RoleplayStreamService
 from plugins.astrbot_plugin_roleplay_gateway.segment_delivery import SegmentLedger
 from plugins.astrbot_plugin_roleplay_gateway.stream_reply import ReplyLimits
@@ -31,7 +31,7 @@ from test_provider_gate import Backend, FakeClient, FakeProvider, FakeStream, re
 
 def fixture_event(incoming="1", *, sender="100", kind="group", group="200", text="机器人中性问题"):
     return Envelope("fixture-qq", "900", sender, incoming, kind,
-                    group_id=group if kind == "group" else None, text=text,
+                    group_id=(group if group.endswith("@chatroom") else group + "@chatroom") if kind == "group" else None, text=text,
                     mentions=("900",) if kind == "group" else ())
 
 
@@ -66,8 +66,9 @@ class RoleplayStreamTests(unittest.IsolatedAsyncioTestCase):
                                        "你是中性向导，回答清晰自然。")
         self.settings = GateSettings(enabled=True, mode="roleplay_stream", platform_id="fixture-qq",
                                      bot_self_id="900", admin_private_ids=frozenset({"100", "101"}),
-                                     allowed_group_ids=frozenset({"100", "200", "201"}),
-                                     wake_names=("机器人",), send_timeout_seconds=.4)
+                                     allowed_group_ids=frozenset({"100@chatroom", "200@chatroom", "201@chatroom"}),
+                                     allowed_private_ids=frozenset({"100", "101"}),
+                                     send_timeout_seconds=.4)
         self.limits = ReplyLimits(first_receipt_seconds=2, generation_seconds=3, total_seconds=4,
                                   cleanup_seconds=.25, flush_seconds=.02)
         self.guard = StreamSafetyGuard()
@@ -163,8 +164,7 @@ class RoleplayStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.adapters)
 
     async def send(self, event, text):
-        # main.py applies this exact display formatter at the OneBot boundary.
-        self.outputs.append((event.incoming_message_id, format_qq_bubble(text)))
+        self.outputs.append((event.incoming_message_id, format_bubble(text)))
         return {"message_id": 10000 + len(self.outputs)}
 
     async def dispatch(self, event=None, *, sender=None):
@@ -181,6 +181,18 @@ class RoleplayStreamTests(unittest.IsolatedAsyncioTestCase):
 
     def payload(self, index=-1):
         return self.backend.calls[index][2]["messages"]
+
+    async def test_fenced_json_reaches_sender_and_commits_speech_only(self):
+        raw = '```json\n{"speech":["你好，我在。"]}\n```'
+        self.backend.streams.append(FakeStream([response(char) for char in raw]
+                                               + [response(raw, chunk=False)]))
+        event = fixture_event()
+        self.assertEqual(await self.dispatch(event), 'ACCEPTED')
+        self.assertEqual(self.outputs, [('1', '你好，我在。')])
+        row = await self.receipts.get(event.platform_id, event.incoming_message_id)
+        self.assertEqual((row['status'], row['reason']), ('SENT', 'complete'))
+        snapshot = await self.memory.snapshot(self.service.namespace(event))
+        self.assertEqual(snapshot.turns[0].replies[0].text, '你好，我在。')
 
     async def open_weixin(self, *, shared_parallel=None):
         receipts = ReceiptStore(self.base / "weixin" / "receipts.sqlite3")
@@ -475,7 +487,7 @@ class RoleplayStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("第二段回执未知", repr(payload))
         self.assertNotIn("第三段未发送", repr(payload))
 
-    async def test_memory_records_formatted_qq_bubbles_not_raw_edge_blank_lines(self):
+    async def test_memory_records_formatted_bubbles_not_raw_edge_blank_lines(self):
         self.backend.streams.append(FakeStream([
             response('{"speech":["第一段。",'), response('\n\n"  第二段。"]}'),
             response("", chunk=False),

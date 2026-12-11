@@ -3,6 +3,7 @@
 The model emits one JSON object: ``{"speech":["first", "second"]}``. Each
 complete string is released after its following comma or closing bracket is
 validated, without waiting for later strings or the closing object brace.
+An optional JSON Markdown fence is stripped at the transport boundary.
 The provider enables native JSON-object output mode. No I/O or second model
 request occurs here.
 
@@ -26,6 +27,7 @@ _OUTER_QUOTES = {"\"": "\"", "'": "'", "“": "”", "‘": "’", "「": "」",
 _STAGE_DELIMITERS = frozenset("()（）[]【】*")
 _JSON_WHITESPACE = frozenset(" \t\r\n")
 _MAX_SPEECH_CHARACTERS = 120
+_OPENING_FENCES = ("```json\n", "```\n", "```json\r\n", "```\r\n")
 
 
 def _enclosed_by_quotes(text: str) -> bool:
@@ -63,7 +65,7 @@ def _speech(record: str, maximum: int = _MAX_SPEECH_CHARACTERS, *, allow_delimit
     if len(text) > maximum:
         raise DialogueFormatError("dialogue_speech_limit")
     # Dollar signs are forbidden transport separators in this roleplay mode.
-    # This policy is intentionally not applied to the generic QQ formatter.
+    # The shared bubble formatter handles whitespace only.
     text = text.replace("$", "").strip()
     while _enclosed_by_quotes(text):
         text = text[1:-1].strip()
@@ -105,6 +107,8 @@ class DialogueStream:
         self._record: list[str] = []
         self._escaped = False
         self._state = "object_start"
+        self._fenced = False
+        self._fence = ""
         self._pending_speech: str | None = None
         self._failed = False
         self._finished = False
@@ -128,6 +132,22 @@ class DialogueStream:
         if self._total > self.max_total_characters:
             self._fail("dialogue_total_limit")
         for char in delta:
+            if self._state == "opening_fence":
+                self._fence += char
+                if self._fence in _OPENING_FENCES:
+                    self._fenced = True
+                    self._fence = ""
+                    self._state = "object_start"
+                elif not any(value.startswith(self._fence) for value in _OPENING_FENCES):
+                    self._fail("dialogue_invalid_fence")
+                continue
+            if self._state == "closing_fence":
+                self._fence += char
+                if not "```".startswith(self._fence):
+                    self._fail("dialogue_invalid_fence")
+                if self._fence == "```":
+                    self._state = "done"
+                continue
             if self._state in {"key_string", "speech_string"}:
                 self._record.append(char)
                 limit = 64 if self._state == "key_string" else self.max_record_characters
@@ -156,6 +176,10 @@ class DialogueStream:
             if char in _JSON_WHITESPACE:
                 continue
             if self._state == "object_start":
+                if char == "`" and not self._fenced:
+                    self._fence = char
+                    self._state = "opening_fence"
+                    continue
                 if char != "{":
                     self._fail("dialogue_expected_record")
                 self._state = "key_start"
@@ -188,7 +212,12 @@ class DialogueStream:
             elif self._state == "object_end":
                 if char != "}":
                     self._fail("dialogue_invalid_schema")
-                self._state = "done"
+                self._state = "closing_fence_start" if self._fenced else "done"
+            elif self._state == "closing_fence_start":
+                if char != "`":
+                    self._fail("dialogue_invalid_fence")
+                self._fence = char
+                self._state = "closing_fence"
             else:
                 self._fail("dialogue_trailing_content")
 

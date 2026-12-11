@@ -10,9 +10,11 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import importlib
 from pathlib import Path
+import re
 import subprocess
 import sys
 from types import SimpleNamespace
+from scripts.wechat.native.bridge_core import WECHAT42012_COMMIT, WECHAT42053_COMMIT, VOICE_COMMITS
 
 
 UPSTREAM_COMMIT = "a81c495770b397646ba0661118927c83589c41fc"
@@ -26,6 +28,14 @@ DLLS = {
 BRIDGE_NAMES = frozenset({"text_bridge.dll", "selftest_bridge.dll"})
 VOICE_DLLS = {**DLLS, "native/build_text/text_bridge.dll":
               (140288, "5d30b352e75fe259531487474956a41d01304698007d822ee82d855ec8bb628c")}
+WECHAT42012_DLLS = {
+    "native/build_text/text_bridge.dll": (146432, "9de1ac786b1473b0af16ea3a2c0577174e41d0e6c81d50aae66c8cb671c081c2"),
+    "native/build/selftest_bridge.dll": (39424, "a6b73503af9688b978b2669261e166a95ab58d0e3689e8940c0a7bffc07c50a5"),
+}
+WECHAT42053_DLLS = {
+    "native/build_text/text_bridge.dll": (146944, "b575b7b7ef2c7e44c33a83f8d645bf450a0cafb4c3a22b71c4baa327f8990698"),
+    "native/build/selftest_bridge.dll": (40960, "d7b372c9f2cf03a47f686fc739a3b5601c9ded9fb3292b18a099b9a72e8715a8"),
+}
 
 
 class TransportError(RuntimeError):
@@ -60,7 +70,7 @@ def _git(root: Path, *args):
 def verify_upstream(root: Path, commit=UPSTREAM_COMMIT):
     """Read files/Git only; do not import or execute upstream code."""
     root = Path(root).resolve(strict=True)
-    if commit not in (UPSTREAM_COMMIT, VOICE_COMMIT):
+    if commit not in (UPSTREAM_COMMIT, *VOICE_COMMITS):
         raise TransportError("unsupported_upstream_commit")
     # These four Git queries are independent and read-only. Join them in the
     # original validation order so simultaneous failures retain their existing
@@ -89,7 +99,11 @@ def verify_upstream(root: Path, commit=UPSTREAM_COMMIT):
         if parts and (parts[0] == ".runtime" or "__pycache__" in parts):
             continue
         raise TransportError("upstream_untracked_files")
-    for relative, (size, digest) in (VOICE_DLLS if commit == VOICE_COMMIT else DLLS).items():
+    if commit == WECHAT42053_COMMIT:
+        binaries = WECHAT42053_DLLS
+    else:
+        binaries = WECHAT42012_DLLS if commit == WECHAT42012_COMMIT else VOICE_DLLS if commit == VOICE_COMMIT else DLLS
+    for relative, (size, digest) in binaries.items():
         path = (root / relative).resolve(strict=True)
         if not path.is_relative_to(root) or path.stat().st_size != size or _digest(path) != digest:
             raise TransportError("bridge_fingerprint_mismatch")
@@ -106,15 +120,18 @@ def _check_module_cache(root):
 
 
 class NativeTransport:
-    def __init__(self, upstream: Path, expected_self=None, *, commit=UPSTREAM_COMMIT, private_peer=None):
+    def __init__(self, upstream: Path, expected_self=None, *, commit=UPSTREAM_COMMIT, private_peer=None, private_peers=()):
         self.upstream = Path(upstream).resolve()
         self.expected_self = expected_self
-        if commit not in (UPSTREAM_COMMIT, VOICE_COMMIT):
+        if commit not in (UPSTREAM_COMMIT, *VOICE_COMMITS):
             raise TransportError("unsupported_upstream_commit")
-        from scripts.wechat_native_bridge_core import person
-        if private_peer is not None and (commit != VOICE_COMMIT or not person(private_peer)
+        from scripts.wechat.native.bridge_core import person
+        if private_peer is not None and (not person(private_peer)
                                          or private_peer == expected_self):
             raise TransportError("invalid_private_binding")
+        if any(not person(peer) or peer == expected_self for peer in private_peers):
+            raise TransportError('invalid_private_binding')
+        self.private_peers = frozenset(private_peers) | ({private_peer} if private_peer else set())
         self.commit, self.private_peer = commit, private_peer
         self.pid = None
         self.self_id = None
@@ -190,7 +207,12 @@ class NativeTransport:
             raise TransportError("core_module_changed")
         paths = [path, *(self.upstream / relative for relative in DLLS)]
         if full:
-            if path.stat().st_size != CORE_SIZE or _digest(path) != CORE_SHA256:
+            if self.commit == WECHAT42053_COMMIT:
+                size, digest = (204154920, "ac6b174d98ee1b69e95c99a7a39c3197c8c167b7c6d32f5b72c7a7659c104825")
+            else:
+                size, digest = ((205932072, "2b3677c3f932daaa4ef84c8b2acd0aee12cbe5a779ff9e740c370761e5c291ce")
+                                if self.commit == WECHAT42012_COMMIT else (CORE_SIZE, CORE_SHA256))
+            if path.stat().st_size != size or _digest(path) != digest:
                 raise TransportError("client_fingerprint_mismatch")
             if self._core_path is None:
                 self._core_path, self._core_base = path, base
@@ -224,10 +246,26 @@ class NativeTransport:
         try:
             report = verify_upstream(self.upstream, self.commit)
             self._load_api()
-            candidates = self._api.native.wechat_candidates()
-            if len(candidates) != 1 or type(candidates[0]) is not int:
-                raise TransportError("wechat_process_not_unique")
-            self.pid = candidates[0]
+            candidates = []
+            for pid in self._api.native.wechat_candidates():
+                if type(pid) is not int:
+                    continue
+                self.pid = pid
+                self._core_path = self._core_base = None
+                self._stats = {}
+                try:
+                    modules = self._api.native.modules(pid)
+                    base = self._verify_core(modules, full=True)
+                    account = self._read_account(base)
+                except (TransportError, OSError, ValueError):
+                    account = None
+                candidates.append((pid, account))
+            self._core_path = self._core_base = None
+            self._stats = {}
+            try:
+                self.pid = self._api.account.select_account_process(candidates, self.expected_self)
+            except (ValueError, RuntimeError):
+                raise TransportError('expected_account_not_unique_or_not_ready') from None
             modules = self._api.native.modules(self.pid)
             if BRIDGE_NAMES.intersection(modules):
                 raise TransportError("existing_bridge_refused")
@@ -272,8 +310,8 @@ class NativeTransport:
             self._check_runtime(require_loaded=True)
             self.channel = self._api.receive.ReceiveChannel(
                 self.pid, dll=self._api.native.TEXT_DLL,
-                poll_export=(b"WxPollMediaMessageV6" if self.commit == VOICE_COMMIT else b"WxPollMediaMessageV5"),
-                message_type=getattr(self._api.receive, "ReceivedMediaMessageV6" if self.commit == VOICE_COMMIT else "ReceivedMediaMessageV5"),
+                poll_export=(b"WxPollMediaMessageV6" if self.commit in VOICE_COMMITS else b"WxPollMediaMessageV5"),
+                message_type=getattr(self._api.receive, "ReceivedMediaMessageV6" if self.commit in VOICE_COMMITS else "ReceivedMediaMessageV5"),
             )
             self.started = True
             return {"started": True, "native_module_loaded": True, "watchdog_started": False}
@@ -296,8 +334,8 @@ class NativeTransport:
             self._check_runtime(require_loaded=True)
         except TransportError:
             raise
-        except Exception:
-            raise TransportError("runtime_check_failed") from None
+        except Exception as error:
+            raise TransportError("runtime_check_failed") from error
         try:
             return self.channel.poll()
         except BaseException:
@@ -307,7 +345,7 @@ class NativeTransport:
 
     def send(self, room, text):
         self._active()
-        if not (self.private_peer and room == self.private_peer) and (not isinstance(room, str) or not room.endswith("@chatroom")
+        if room not in self.private_peers and (not isinstance(room, str) or not room.endswith("@chatroom")
                 or room == "@chatroom" or room.count("@") != 1
                 or not room.isascii() or len(room) > 127
                 or any(not (c.isalnum() or c in "_@.-") for c in room)):
@@ -318,8 +356,8 @@ class NativeTransport:
             self._check_runtime(full=True, require_loaded=True)
         except TransportError:
             raise
-        except Exception:
-            raise TransportError("runtime_check_failed") from None
+        except Exception as error:
+            raise TransportError("runtime_check_failed") from error
         try:
             result = self._api.native.run("--dispatch", pid=self.pid,
                                          bridge_path=self._api.native.TEXT_DLL,
@@ -340,7 +378,7 @@ class NativeTransport:
     def send_voice(self, room, path, duration_ms):
         """Send a prepared Tencent SILK snapshot; never retry uncertain execution."""
         self._active()
-        if not (self.private_peer and room == self.private_peer) and (not isinstance(room, str) or not room.endswith("@chatroom")
+        if room not in self.private_peers and (not isinstance(room, str) or not room.endswith("@chatroom")
                 or room == "@chatroom" or room.count("@") != 1
                 or not room.isascii() or len(room) > 127
                 or any(not (c.isalnum() or c in "_@.-") for c in room)):
@@ -376,6 +414,45 @@ class NativeTransport:
             raise TransportError("native_voice_completion_unknown")
         return {"state": "NATIVE_COMPLETED", "duration_ms": duration_ms,
                 "recipient_delivery_confirmed": False}
+
+    def download_image(self, metadata, destination):
+        """Use the pinned CDN command on the current listener's owner thread."""
+        self._active()
+        if self.commit not in VOICE_COMMITS:
+            raise TransportError('image_transport_unavailable')
+        try:
+            filekey, aeskey, image_type = metadata.filekey, metadata.aeskey, metadata.image_type
+            if (not isinstance(filekey, str) or not 1 <= len(filekey.encode('utf-8')) <= 1023
+                    or any(ord(char) < 32 or ord(char) == 127 for char in filekey)
+                    or any(char in filekey for char in (':', '\\')) or filekey.startswith(('/', '.'))
+                    or not isinstance(aeskey, str) or not re.fullmatch(r'(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{64})', aeskey)
+                    or type(image_type) is not int or image_type not in (1, 2, 3)):
+                raise ValueError
+            destination = Path(destination)
+            if (not destination.is_absolute() or destination.exists() or destination.is_symlink()
+                    or not destination.parent.is_dir() or destination.parent.resolve() != destination.parent):
+                raise ValueError
+        except (ValueError, TypeError, AttributeError, OSError):
+            raise TransportError('invalid_image_download') from None
+        self._check_runtime(full=True, require_loaded=True)
+        try:
+            outcome = self._api.native.run('--download-image', pid=self.pid,
+                bridge_path=self._api.native.TEXT_DLL, keep_loaded=True, preserve_report=False,
+                download_image={'destination': str(destination), 'filekey': filekey,
+                                'aeskey': aeskey, 'image_type': image_type})
+        except BaseException:
+            self.pending, self.started = True, False
+            raise TransportError('native_image_download_unknown') from None
+        if (not isinstance(outcome, dict) or type(outcome.get('pid')) is not int or outcome['pid'] != self.pid
+                or type(outcome.get('code')) is not int or type(outcome.get('cleanup_code')) is not int
+                or outcome['cleanup_code'] != 0):
+            self.pending, self.started = True, False
+            raise TransportError('native_image_download_unknown')
+        self._check_runtime(require_loaded=True)
+        report = outcome.get('report')
+        return (outcome['code'] == 0 and outcome.get('success') is True and isinstance(report, dict)
+                and report.get('completion_success') is True and report.get('operation') == 'image_download'
+                and report.get('image_path') == str(destination))
 
     def close(self):
         if self._close_result is not None:

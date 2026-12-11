@@ -34,25 +34,79 @@ def request(path, data=None):
         return json.load(response)
 
 
+def require_server_project(health):
+    project = health.get('projectRoot')
+    if not isinstance(project, str) or not project or Path(project).resolve() != ROOT:
+        raise RuntimeError('console_server_project_mismatch')
+
+
+def server_python():
+    # The stdlib native venv is relocatable after pyvenv.cfg is repaired;
+    # copied uv launchers can still embed the previous project's interpreter.
+    python = ROOT / '.runtime/wechat-native/.venv/Scripts/pythonw.exe'
+    if not python.is_file():
+        raise RuntimeError('console_python_missing')
+    return python
+
+
 def ensure_server():
     try:
         health = request('__preview_health')
-        if health.get('app') == 'mitsuha-console' and health.get('version', 0) >= 3:
+        if health.get('app') == 'mitsuha-console' and health.get('version', 0) >= 4:
+            require_server_project(health)
             return
-        raise RuntimeError('console_server_version_mismatch')
+        if health.get('app') != 'mitsuha-console':
+            raise RuntimeError('console_server_version_mismatch')
+        status = request('api/launcher')
+        if status.get('active') or status.get('needsCleanup'):
+            raise RuntimeError('console_upgrade_requires_stopped_robot')
+        upgrade_idle_server()
     except OSError:
-        python = ROOT / '.venv/Scripts/pythonw.exe'
+        python = server_python()
         subprocess.Popen([str(python), '-X', 'utf8', str(ROOT / 'scripts/serve_console_preview.py')], cwd=ROOT,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     for _ in range(40):
         time.sleep(.25)
         try:
-            if request('__preview_health').get('version', 0) >= 3:
+            health = request('__preview_health')
+            if health.get('app') == 'mitsuha-console' and health.get('version', 0) >= 4:
+                require_server_project(health)
                 return
         except OSError:
             pass
     raise RuntimeError('console_server_unavailable')
+
+
+def upgrade_idle_server():
+    """Replace only this project's positively identified idle preview process."""
+    if sys.platform != 'win32':
+        raise RuntimeError('console_server_version_mismatch')
+    script = str(ROOT / 'scripts/serve_console_preview.py').replace("'", "''")
+    project = (str(ROOT) + os.sep).replace("'", "''")
+    code = ("$listener = Get-NetTCPConnection -LocalPort 5178 -State Listen -ErrorAction Stop; "
+            "$ids = @($listener.OwningProcess | Select-Object -Unique); "
+            "if ($ids.Count -ne 1) { exit 2 }; "
+            "$target = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $ids[0]); "
+            f"$absolute = $target.CommandLine -like ('*' + '{script}' + '*'); "
+            f"$projectPython = $target.ExecutablePath -and $target.ExecutablePath.StartsWith('{project}', [StringComparison]::OrdinalIgnoreCase); "
+            r"""$relative = $projectPython -and $target.CommandLine -match '(?:^|[\s"])scripts[\\/]serve_console_preview\.py(?:[\s"]|$)'; """
+            "if ($target.Name -notin @('python.exe','pythonw.exe') -or -not ($absolute -or $relative)) { exit 3 }; "
+            "Stop-Process -Id $target.ProcessId -ErrorAction Stop")
+    from scripts import start_wechat_desktop as startup
+    # Prevent a concurrent start from acquiring an owner during the upgrade.
+    try:
+        with startup.single_bridge(DATA / 'desktop-start.lock'):
+            result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', code],
+                capture_output=True, timeout=15, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except startup.BridgeError:
+        raise RuntimeError('console_upgrade_requires_stopped_robot') from None
+    if result.returncode:
+        raise RuntimeError('console_server_version_mismatch')
+    python = server_python()
+    subprocess.Popen([str(python), '-X', 'utf8', str(ROOT / 'scripts/serve_console_preview.py')], cwd=ROOT,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 
 
 def main(argv=None):
@@ -69,7 +123,22 @@ def main(argv=None):
     if lease is not None and not lease.acquire():
         return 0
     try:
-        ensure_server()
+        try:
+            ensure_server()
+        except RuntimeError as exc:
+            if str(exc) == 'console_server_project_mismatch' and sys.platform == 'win32':
+                import ctypes
+                ctypes.windll.user32.MessageBoxW(None,
+                    '当前控制台服务来自旧版本或其他项目目录。请先在原控制台停止机器人并关闭旧服务，再打开本目录的控制台。',
+                    APP_NAME, 0x40)
+                return 1
+            if str(exc) == 'console_upgrade_requires_stopped_robot' and sys.platform == 'win32':
+                import ctypes
+                ctypes.windll.user32.MessageBoxW(None,
+                    '控制台更新已就绪。请先在原控制台手动停止机器人，再重新打开；当前服务未被关闭。',
+                    APP_NAME, 0x40)
+                return 1
+            raise
         if sys.platform == 'win32':
             import ctypes
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
@@ -79,7 +148,7 @@ def main(argv=None):
                                        hidden=args.verify_hidden)
         window.events.before_show += lambda: configure_window_icon(window)
         if args.verify_hidden:
-            result = ROOT / 'reports/kouri-launcher-control-20261028/desktop-window-check.json'
+            result = ROOT / 'reports/local-desktop/desktop-window-check.json'
             result.parent.mkdir(parents=True, exist_ok=True)
             def loaded_check():
                 result.write_text(json.dumps({'loaded': True, 'engine': 'edgechromium', 'hidden': True,
@@ -91,40 +160,17 @@ def main(argv=None):
             window.events.loaded += loaded_check
             webview.start(gui='edgechromium', private_mode=False, storage_path=str(DATA / 'console-webview-check'))
             return 0
-        def restore_services():
+        def attach_services():
             request('api/launcher', {'action': 'claim', 'ownerPid': os.getpid()})
-            request('api/launcher', {'action': 'restore'})
-        window.events.loaded += restore_services
-        shutting_down = threading.Event()
-        may_close = threading.Event()
-
-        def shutdown():
-            try:
-                request('api/launcher', {'action': 'stop_for_exit'})
-                until = time.monotonic() + 180
-                while time.monotonic() < until:
-                    state = request('api/launcher')
-                    if not state.get('active') and state.get('stage') == 'stopped':
-                        may_close.set()
-                        window.destroy()
-                        return
-                    time.sleep(.5)
-                window.evaluate_js("window.location.hash='/home'")
-            except Exception:
-                pass
-            finally:
-                shutting_down.clear()
+        window.events.loaded += attach_services
+        window_closed = threading.Event()
 
         def closing():
-            if may_close.is_set():
-                return True
-            if not shutting_down.is_set():
-                shutting_down.set()
-                threading.Thread(target=shutdown, daemon=True).start()
-            return False
+            window_closed.set()
+            return True
 
         def watch():
-            while not may_close.wait(.4):
+            while not window_closed.wait(.4):
                 show = lease.show_path
                 if show.exists():
                     show.unlink(missing_ok=True)

@@ -1,4 +1,4 @@
-"""Read-only console snapshots. Executed via stdin INSIDE the writer container.
+"""Read-only console snapshots.
 
 No MemoryStore initialization, migrations, model requests or runtime writes.
 Only explicit public configuration fields leave this process.
@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import asdict
-import hashlib
 import json
 from pathlib import Path
 import re
@@ -16,9 +15,7 @@ import sys
 import time
 
 DATA = Path('/AstrBot/data')
-STORES = (('native', '桌面微信', 'native/memory.sqlite3'),
-          ('qq', 'QQ', 'memory.sqlite3'),
-          ('weixin', '微信 ClawBot', 'weixin/memory.sqlite3'))
+STORES = (('native', '桌面微信', 'native/memory.sqlite3'),)
 NS_FIELDS = ('platform_id', 'kind', 'peer_id', 'persona_id')
 NS_WHERE = ' AND '.join(f'{key}=?' for key in NS_FIELDS)
 SCHEMA = {
@@ -70,8 +67,8 @@ def readonly_db(path: Path):
 
 
 def session_id(store: str, row) -> str:
-    value = json.dumps([store, *[row[k] for k in NS_FIELDS]], ensure_ascii=False)
-    return hashlib.sha256(value.encode('utf-8')).hexdigest()[:32]
+    from plugins.astrbot_plugin_roleplay_gateway.console.identity import console_session_id
+    return console_session_id(store, [row[k] for k in NS_FIELDS])
 
 
 def namespaces(db):
@@ -89,7 +86,8 @@ def session_meta(db, store, label, row, config):
     count = db.execute(f'SELECT COUNT(*) FROM memory_turns WHERE {NS_WHERE} AND epoch=?', where).fetchone()[0]
     return {
         'id': session_id(store, row), 'channel': store, 'channelLabel': label,
-        'kind': row['kind'], 'peerLabel': '••••' + str(row['peer_id'])[-4:],
+        'kind': row['kind'], 'peerId': row['peer_id'],
+        'peerLabel': config.get('native_peer_labels', {}).get(row['peer_id']) or '••••' + str(row['peer_id'])[-4:],
         'personaId': row['persona_id'], 'activePersona': row['persona_id'] == config.get('persona_id'),
         'epoch': row['epoch'], 'turnCount': count,
         'summaryRevision': row['summary_revision'], 'updatedAt': row['updated_at'],
@@ -114,7 +112,40 @@ def read_persona(data: Path, config):
             'format': persona.report['source_format']}
 
 
+def safe_speech_config(config):
+    """Project the owning bridge's speech models, not credentials or process state.
+
+    Managed bridge configuration and migrated plugin configuration carry the
+    same native_account_id. Resolve its validated workspace exactly as the
+    runtime does; never fall back to another account or the legacy voice file.
+    """
+    account_id = config.get('native_account_id')
+    public = {'status': 'unavailable', 'scope': 'account' if account_id else 'host',
+              'enabled': False, 'accountEnabled': config.get('native_voice_enabled') is True,
+              'recognitionModel': '', 'speechModel': ''}
+    if sys.platform != 'win32':
+        return public
+    try:
+        from scripts.wechat.voice.runtime import read_settings
+        if account_id:
+            from scripts.wechat.accounts.paths import resolve_account_paths
+            settings = read_settings(resolve_account_paths(account_id).bridge / 'voice-config.json')
+        else:
+            settings = read_settings()
+    except ImportError:
+        return public
+    except (OSError, ValueError, RuntimeError):
+        return {**public, 'status': 'invalid'}
+    if 'tts_model_root' not in settings:
+        return {**public, 'status': 'missing'}
+    return {**public, 'status': 'configured', 'enabled': settings['enabled'],
+            'recognitionModel': settings['asr_model_root'],
+            'speechModel': settings['tts_model_root']}
+
+
 def safe_config(data: Path, config):
+    from plugins.astrbot_plugin_roleplay_gateway.console.search_settings import endpoint_fields, key_status
+    from plugins.astrbot_plugin_roleplay_gateway.conversation_settings import feature_settings
     from plugins.astrbot_plugin_roleplay_gateway.context_budget import ContextBudget
     from plugins.astrbot_plugin_roleplay_gateway.model_profiles import public_profiles, selected, profile_models
     providers = bounded_json(data / 'cmd_config.json').get('provider', [])
@@ -123,23 +154,27 @@ def safe_config(data: Path, config):
     pacing = config.get('reply_pacing', {})
     allowed = ('enabled', 'first_delay_min', 'first_delay_max', 'interval_min', 'interval_max',
                'max_bubbles', 'max_characters', 'cooldown_seconds', 'window_seconds',
-               'max_rounds', 'probability')
+               'max_rounds')
     profiles = public_profiles(config, data)
+    endpoint = endpoint_fields(config)
     return {
         'mode': config.get('mode'), 'providerId': 'kouri-chat' if profiles['active'] == 'kouri' else config.get('provider_id'),
         'model': (profile_models(config)[selected(config)] if config.get('console_profiles')
                   else config.get('console_model') or provider.get('model')),
         'providerEnabled': profiles['kouri']['keyConfigured'] if profiles['active'] == 'kouri' else provider.get('enable') is True,
         'modelProfiles': profiles,
-        'channels': {key: config.get(field) is True for key, field in
-                     (('qq', 'enabled'), ('native', 'native_enabled'), ('weixin', 'wechat_enabled'))},
+        'channels': {'native': config.get('native_enabled') is True},
+        'speech': safe_speech_config(config),
         'searchModel': config.get('console_search_model', ''),
+        'searchEndpoint': endpoint,
+        'searchCredential': key_status(data, endpoint['url']),
         'imageModel': config.get('console_image_model', ''),
         'onlineLookupEnabled': config.get('online_lookup', {}).get('enabled') is True,
         'pacing': {k: pacing[k] for k in allowed if isinstance(pacing.get(k), (bool, int, float))},
         'nativeReplyProbability': config.get('native_reply_probability'),
         # The deployed roleplay path calls build_prompt with these defaults.
         'contextBudget': {**asdict(ContextBudget()), 'recent_turns': config.get('console_context_limit', 12)},
+        **feature_settings(config),
     }
 
 
@@ -163,6 +198,8 @@ def parse_messages(encoded, reply=False):
                 raise SnapshotError('invalid_delivery_status')
             item['deliveryStatus'] = status
         else:
+            from plugins.astrbot_plugin_roleplay_gateway.console.member_memory import speaker_key
+            item['speakerKey'] = speaker_key(row.get('sender_id'))
             name = row.get('display_name')
             item['displayName'] = ('用户 ••••' + str(row['sender_id'])[-4:]
                                    if name and name == row.get('sender_id') else
@@ -186,14 +223,17 @@ def detail(db, store, label, row, config, before, expected_epoch, limit):
     turns = [{'sequence': r['sequence'], 'personaRevision': r['persona_revision'],
               'inputs': parse_messages(r['inputs_json']), 'replies': parse_messages(r['replies_json'], True),
               'complete': bool(r['complete']), 'createdAt': r['created_at']} for r in reversed(records)]
-    from plugins.astrbot_plugin_roleplay_gateway.console_memory import namespace_key
+    from plugins.astrbot_plugin_roleplay_gateway.console.memory import namespace_key
     from plugins.astrbot_plugin_roleplay_gateway.memory_store import Namespace
     prefix = namespace_key(Namespace(*values[:4]))
     db_path = Path(db.execute('PRAGMA database_list').fetchone()[2])
+    from plugins.astrbot_plugin_roleplay_gateway.console.member_memory import read_member_view
+    member_view = read_member_view(db_path, Namespace(*values[:4]))
     backups = sorted((db_path.parent / 'console-backups').glob(prefix + '-*.json'), key=lambda p: p.stat().st_mtime, reverse=True)[:10]
     return {'session': session_meta(db, store, label, row, config), 'summary': summary['summary'],
             'backups': [{'id': p.stem, 'createdAt': p.stat().st_mtime} for p in backups],
             'summarySourceWatermark': summary['summary_source_watermark'], 'turns': turns,
+            'memberMemory': member_view,
             'nextBefore': records[-1]['sequence'] if records and has_more else None,
             'fetchedAt': time.time()}
 
@@ -205,6 +245,8 @@ def collect(operation='bootstrap', identifier='', before=2**63-1, epoch=0, limit
                                     or not 1 <= before <= 2**63-1 or epoch < 0):
         raise SnapshotError('invalid_request')
     config = bounded_json(data / 'config/astrbot_plugin_roleplay_gateway_config.json')
+    names_path = data / 'roleplay/conversation-names.json'
+    config['native_peer_labels'] = bounded_json(names_path) if names_path.is_file() else {}
     memory_root = data / 'plugin_data/astrbot_plugin_roleplay_gateway'
     sessions, sources = [], []
     for store, label, relative in STORES:
@@ -226,7 +268,7 @@ def collect(operation='bootstrap', identifier='', before=2**63-1, epoch=0, limit
             raise SnapshotError('memory_read_failed') from None
     if operation == 'session':
         raise SnapshotError('session_not_found')
-    from plugins.astrbot_plugin_roleplay_gateway.console_admin import config_version
+    from plugins.astrbot_plugin_roleplay_gateway.console.admin import config_version
     return {'schemaVersion': 1, 'fetchedAt': time.time(), 'readOnly': False, 'configVersion': config_version(config),
             'persona': read_persona(data, config), 'config': safe_config(data, config),
             'sessions': sessions, 'sources': sources}

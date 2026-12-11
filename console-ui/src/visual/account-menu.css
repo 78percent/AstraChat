@@ -1,0 +1,49 @@
+.account-control{position:relative;z-index:20}
+.account-trigger{gap:10px;min-height:44px;border-radius:12px;padding:4px 8px;background:transparent;color:var(--ink)}
+.account-trigger:hover,.account-trigger[aria-expanded=true]{background:var(--side)}
+.account-trigger #current-account{font-size:12px;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wechat-avatar{width:36px;height:36px;object-fit:contain;background:#ece6f2;border-radius:11px;flex-shrink:0;padding:2px}
+.wechat-avatar.large{width:58px;height:58px;border-radius:17px;padding:3px}
+.account-dropdown{position:absolute;top:calc(100% + 12px);right:0;width:370px;max-width:calc(100vw - 96px);border:1px solid var(--line);border-radius:16px;padding:8px;background:var(--surface);box-shadow:0 18px 60px #2920331c,0 3px 10px #29203308;animation:account-pop-in 180ms ease-out}
+.account-dropdown[hidden],.account-delete-prompt[hidden]{display:none}
+.wechat-account-list{max-height:340px;overflow:auto}
+.wechat-account-row{display:grid;grid-template-columns:minmax(0,1fr) 36px 36px;align-items:center;column-gap:2px;border-radius:10px;padding:4px;margin-bottom:3px}
+.wechat-account-row.current{background:color-mix(in srgb,var(--accent-soft) 65%,var(--surface))}
+.wechat-account-select{min-width:0;display:flex;align-items:center;gap:10px;text-align:left;min-height:52px;background:transparent;color:var(--ink);padding:4px;border-radius:8px}
+.wechat-account-select>span{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.wechat-account-select>svg{width:14px;height:14px;color:var(--accent);flex-shrink:0}
+.wechat-account-select:hover{background:var(--side)}
+.account-icon{display:grid;place-items:center;width:36px;height:36px;border-radius:8px;background:transparent;color:var(--muted);flex-shrink:0;padding:0}
+.account-icon svg{width:17px;height:17px}
+.account-icon:hover{background:var(--side);color:var(--ink)}
+.account-icon[aria-expanded=true]{background:var(--accent-soft);color:var(--accent)}
+.delete-icon:hover,.delete-armed .delete-icon{color:var(--danger);background:color-mix(in srgb,var(--danger) 10%,var(--surface))}
+.account-delete-prompt{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:8px 5px 10px;color:var(--danger);font-size:11px;line-height:1.6}
+.account-delete-prompt>span{flex:1}
+.account-delete-prompt button{padding:4px;background:none;color:var(--muted);font-size:11px}
+.add-wechat{display:flex;align-items:center;justify-content:center;gap:9px;padding:15px;width:100%;background:none;border-top:1px solid var(--line);margin-top:7px;color:var(--ink);font-size:12px;border-radius:0 0 9px 9px}
+.add-wechat:hover{background:var(--side)}
+.add-wechat svg{width:17px;height:17px;color:var(--accent)}
+.account-list-empty{font-size:12px;color:var(--muted);text-align:center;padding:20px}
+.account-info-card{position:absolute;right:calc(100% + 12px);top:0;width:278px;border:1px solid var(--line);background:var(--surface);border-radius:16px;padding:22px;box-shadow:0 16px 48px #2920331c;animation:account-pop-in 180ms ease-out}
+.account-info-heading{display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:16px}
+.account-info-card>strong{font-size:13px;font-weight:550;overflow-wrap:anywhere}
+.account-info-card dl{margin:17px 0 0}
+.account-info-card .detail-row{grid-template-columns:90px 1fr;gap:10px;padding:9px 0;font-size:11px}
+.wechat-detection{display:flex;align-items:center;gap:12px;border-top:1px solid var(--line);margin-top:7px;padding:13px 4px 9px;min-height:104px}
+.wechat-detection>span{font-size:12px;line-height:1.8;flex:1;color:var(--muted)}
+.detection-art{position:relative;width:72px;height:78px;flex-shrink:0;display:grid;place-items:center;background:radial-gradient(ellipse,#e6d8f3a6,transparent 70%)}
+.detection-art img{width:70px;height:74px;object-fit:contain;animation:plana-detection-float 1.8s ease-in-out infinite;position:relative;z-index:1}
+.detection-art span{position:absolute;bottom:2px;width:38px;height:5px;border-radius:50%;background:#9e87bc24;filter:blur(3px);animation:plana-detection-shadow 1.8s ease-in-out infinite}
+.loading-ellipsis{animation:detection-pulse 1s ease-in-out infinite}
+.account-control button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@keyframes account-pop-in{from{opacity:0;transform:translateY(-5px)}to{opacity:1;transform:translateY(0)}}
+@keyframes plana-detection-float{0%,100%{transform:translateY(1px) rotate(-2deg)}50%{transform:translateY(-6px) rotate(2deg)}}
+@keyframes plana-detection-shadow{0%,100%{transform:scaleX(1);opacity:.8}50%{transform:scaleX(.7);opacity:.4}}
+@keyframes detection-pulse{50%{opacity:.25}}
+@media(max-width:900px){.account-info-card{right:0;top:calc(100% + 10px);width:100%;max-height:46vh;overflow:auto}.wechat-account-list{max-height:30vh}}
+@media(max-width:480px){.account-trigger #current-account{max-width:160px}.account-dropdown{max-width:calc(100vw - 90px)}.wechat-account-row{grid-template-columns:minmax(0,1fr) 32px 32px}.account-icon{width:32px}.wechat-account-select{gap:7px}.wechat-account-select>span{font-size:11px}}
+@media(prefers-reduced-motion:reduce){.account-dropdown,.account-info-card,.detection-art img,.detection-art span,.loading-ellipsis{animation:none}}
+
+.wechat-detection{animation:account-pop-in 180ms ease-out}
+@media(prefers-reduced-motion:reduce){.wechat-detection{animation:none}}

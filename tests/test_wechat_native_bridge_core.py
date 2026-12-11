@@ -29,7 +29,7 @@ def settings(**changes):
 def incoming(**changes):
     value = {"type": 1, "receiver": b"wxid_robot", "sender": b"12345@chatroom",
              "native_message_id": 33, "sequence": 1,
-             "text": "wxid_member:\n三叶 synthetic input".encode(), "mention_source": b""}
+             "text": "wxid_member:\n小鲸鱼 synthetic input".encode(), "mention_source": b""}
     value.update(changes)
     return SimpleNamespace(**value)
 
@@ -104,7 +104,7 @@ class NativeMappingTests(unittest.TestCase):
         event = native_event(raw, settings(), SESSION, 100)
         self.assertEqual(event["id"], "18446744073709551615")
         self.assertEqual(event["sender"], "wxid_member")
-        self.assertEqual(event["text"], "三叶 synthetic input")
+        self.assertEqual(event["text"], "小鲸鱼 synthetic input")
         self.assertEqual(event["mentions"], ["wxid_robot"])
         self.assertEqual(event["received_at"], 100.0)
 
@@ -171,10 +171,16 @@ class JournalPolicyTests(unittest.TestCase):
             self.assertIsNone(attempted)
             self.assertEqual(result["status"], "rejected")
 
+    def test_slow_model_reply_uses_extended_window(self):
+        prepared, immediate = self.core.prepare(send_frame(expires_at=165), 157)
+        self.assertIsNone(immediate)
+        self.assertIsNotNone(prepared)
+        self.assertEqual(prepared.expires_at, 165)
+
     def test_group_session_reply_and_deadline_bounds(self):
         for changed, now in (({"room": "999@chatroom"}, 100), ({"reply_to": "999"}, 100),
                              ({"expires_at": 108.001}, 100), ({"expires_at": 100}, 100),
-                             ({"expires_at": 131}, 125), ({"expires_at": float("nan")}, 100),
+                             ({"expires_at": 281}, 275), ({"expires_at": float("nan")}, 100),
                              ({"expires_at": True}, 100), ({}, 99)):
             with self.subTest(changed=tuple(changed), now=now):
                 self.assertEqual(self.core.prepare(send_frame(**changed), now)[1]["status"], "rejected")
@@ -222,7 +228,7 @@ class JournalPolicyTests(unittest.TestCase):
         for path in Path(self.tmp.name).glob("ledger.sqlite3*"):
             content = path.read_bytes()
             self.assertNotIn("秘密合成正文xyz987".encode(), content)
-            self.assertNotIn("三叶 synthetic input".encode(), content)
+            self.assertNotIn("小鲸鱼 synthetic input".encode(), content)
 
     def test_expired_before_dispatch_cancels_without_native_evidence(self):
         prepared, _ = self.core.prepare(send_frame(), 100)
@@ -253,7 +259,7 @@ class JournalPolicyTests(unittest.TestCase):
 
     def research_event(self, mid=34):
         event = self.core.observe(incoming(native_message_id=mid,
-            text="wxid_member:\n三叶，帮我查一下武汉天气".encode()), 100)
+            text="wxid_member:\n小鲸鱼，帮我查一下武汉天气".encode()), 100)
         self.core.mark_forwarded(event)
         return event
 
@@ -333,7 +339,7 @@ class JournalPolicyTests(unittest.TestCase):
 
     def test_research_never_extends_original_expiry(self):
         self.research_event()
-        for now, expiry in ((100, 109), (125, 131), (130, 131)):
+        for now, expiry in ((100, 109), (275, 281), (280, 281)):
             self.assertEqual(self.core.prepare(send_frame(reply_to="34", profile="research", expires_at=expiry), now)[1]["status"], "rejected")
 
     def test_legacy_schema_migration_keeps_rows_chat_only_and_body_free(self):

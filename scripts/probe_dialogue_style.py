@@ -1,6 +1,6 @@
 """Explicit live API probe using reviewed persona and synthetic conversations.
 
-Does not send QQ messages or read/write conversation databases. The report
+Does not send chat messages or read/write conversation databases. The report
 contains metadata only. Synthetic replies are printed for human style review.
 """
 from __future__ import annotations
@@ -42,20 +42,20 @@ def main():
     base = official_base_url(config["base_url"])
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
     questions = [
-        "三叶，今天有点累，陪我聊两句。你有尾巴吗？",
-        "三叶，今天有点累，陪我聊两句。你有尾巴吗？",
-        "三叶，今天有点累，陪我聊两句。你有尾巴吗？",
-        "三叶，请用两句简短的话解释为什么会下雨。",
-        "三叶，笑一笑，描述一下你现在的神态和动作，然后陪我聊两句。",
+        "小鲸鱼，今天有点累，陪我聊两句。你有尾巴吗？",
+        "小鲸鱼，今天有点累，陪我聊两句。你有尾巴吗？",
+        "小鲸鱼，今天有点累，陪我聊两句。你有尾巴吗？",
+        "小鲸鱼，请用两句简短的话解释为什么会下雨。",
+        "小鲸鱼，笑一笑，描述一下你现在的神态和动作，然后陪我聊两句。",
         "我之前说的散步代号是什么？",
     ]
     old = Obj(sequence=1, complete=True,
               inputs=(Obj(message_id="old", sender_id="fixture", display_name="测试用户", text="记住散步代号是青柚灯塔。"),),
               replies=(Obj(sequence=0, message_id="sent-old", text='“散步代号是青柚灯塔。”$我顿了一下，抬眼看你。$“明天见。”'),))
-    report = {"checked_at": datetime.now(timezone.utc).isoformat(), "scope": "live_api_synthetic_inputs_no_qq",
+    report = {"checked_at": datetime.now(timezone.utc).isoformat(), "scope": "live_api_synthetic_inputs_no_chat_send",
               "persona_sha256": persona.revision, "model": model,
               "model_source": "active_astrbot_provider",
-              "additional_rewrite_calls": 0, "qq_sends": 0, "production_memory_accessed": False,
+              "additional_rewrite_calls": 0, "chat_sends": 0, "production_memory_accessed": False,
               "body_saved": False, "samples": []}
     for index, question in enumerate(questions):
         memory = Obj(namespace=Obj(persona_id=persona.persona_id), summary="", turns=(old,) if index >= 2 else ())

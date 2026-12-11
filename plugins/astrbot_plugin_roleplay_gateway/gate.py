@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import asdict, dataclass, replace
-import importlib
 import json
 import math
 import re
@@ -28,7 +27,7 @@ STREAM_MODE = "neutral_stream"
 ROLEPLAY_MODE = "roleplay_stream"
 STREAM_PROVIDER_ID = "deepseek-flash-official"
 _NATIVE_PERSON = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,126}")
-_NATIVE_GROUP = re.compile(r"[1-9][0-9]{0,117}@chatroom")
+_NATIVE_GROUP = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,117}@chatroom")
 _NATIVE_SYSTEM_IDS = frozenset({"filehelper", "weixin", "fmessage", "newsapp", "floatbottle"})
 _UINT64_MAX = 2**64 - 1
 
@@ -50,6 +49,7 @@ class AdmissionResult(str):
 
 
 def message_id(value: Any) -> str | None:
+    """Read the signed numeric message ID used in legacy ledger records."""
     if isinstance(value, bool) or not isinstance(value, (str, int)):
         return None
     value = str(value).strip()
@@ -57,17 +57,6 @@ def message_id(value: Any) -> str | None:
     if len(value) > 32 or not digits.isascii() or not digits.isdecimal():
         return None
     return str(int(value)) if int(value) != 0 else None
-
-
-def opaque_id(value: Any, *, allow_colon: bool = False) -> str | None:
-    """A bounded native WeChat identifier; never a replacement for QQ IDs."""
-    if isinstance(value, bool) or not isinstance(value, (str, int)):
-        return None
-    value = str(value)
-    if (not value or len(value) > 128 or not value.isprintable()
-            or any(char.isspace() for char in value) or (not allow_colon and ":" in value)):
-        return None
-    return value
 
 
 def native_person_id(value: Any) -> str | None:
@@ -79,43 +68,34 @@ def native_person_id(value: Any) -> str | None:
 
 
 def native_group_id(value: Any) -> str | None:
-    """Exact native room ID, isolated from QQ and ClawBot identity policies."""
+    """Exact desktop WeChat room ID."""
     return value if isinstance(value, str) and _NATIVE_GROUP.fullmatch(value) else None
 
 
-def incoming_message_id(value: Any, id_kind: str = "onebot") -> str | None:
-    if id_kind == "onebot":
-        return message_id(value)
-    if id_kind == "weixin":
-        return opaque_id(value, allow_colon=True)
-    if id_kind == "wechat_native":
-        if isinstance(value, bool) or not isinstance(value, (str, int)):
-            return None
-        value = str(value)
-        if re.fullmatch(r"[1-9][0-9]{0,19}", value) and int(value) <= _UINT64_MAX:
-            return value
+def incoming_message_id(value: Any, id_kind: str = "wechat_native") -> str | None:
+    if id_kind != "wechat_native":
+        raise ConfigurationError("unsupported_identity_kind")
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
         return None
-    raise ConfigurationError("unsupported_identity_kind")
+    value = str(value)
+    if re.fullmatch(r"[1-9][0-9]{0,19}", value) and int(value) <= _UINT64_MAX:
+        return value
+    return None
 
 
 @dataclass(frozen=True)
 class ApiAccepted:
     """Adapter-verified local acceptance; no message ID or recipient proof.
 
-    ClawBot requires its native API's explicit acceptance. The desktop bridge
-    requires a verified native completion callback before creating this value.
-    Both are recorded as API_ACCEPTED, never as recipient delivery.
+    The desktop bridge requires verified completion before creating this value.
     """
 
 
-def send_evidence(result: Any, id_kind: str = "onebot") -> tuple[str, str | None]:
-    """Only the selected protocol may produce its explicit success evidence."""
-    if id_kind in {"weixin", "wechat_native"}:
-        return ("API_ACCEPTED", None) if type(result) is ApiAccepted else ("UNKNOWN", None)
-    if id_kind != "onebot":
+def send_evidence(result: Any, id_kind: str = "wechat_native") -> tuple[str, str | None]:
+    """Only explicit completion from the desktop bridge is accepted."""
+    if id_kind != "wechat_native":
         raise ConfigurationError("unsupported_identity_kind")
-    receipt = message_id(result.get("message_id")) if isinstance(result, Mapping) else None
-    return ("SENT", receipt) if receipt is not None else ("UNKNOWN", None)
+    return ("API_ACCEPTED", None) if type(result) is ApiAccepted else ("UNKNOWN", None)
 
 
 async def _offload(work: Callable[[], Any]) -> Any:
@@ -138,10 +118,9 @@ class GateSettings:
     platform_id: str = ""
     bot_self_id: str = ""
     admin_private_ids: frozenset[str] = frozenset()
+    allowed_private_ids: frozenset[str] = frozenset()
     memory_admin_ids: frozenset[str] = frozenset()
     allowed_group_ids: frozenset[str] = frozenset()
-    wake_names: tuple[str, ...] = ()
-    wake_regex: tuple[str, ...] = ()
     enabled: bool = False
     mode: str = MODE
     provider_id: str = STREAM_PROVIDER_ID
@@ -153,31 +132,28 @@ class GateSettings:
     max_pending: int = 16
     max_parallel_sends: int = 3
     reply_pacing: ReplyPacing = ReplyPacing()
-    id_kind: str = "onebot"
+    id_kind: str = "wechat_native"
 
     @classmethod
-    def from_mapping(cls, raw: Mapping[str, Any], *, id_kind: str = "onebot") -> "GateSettings":
-        # Protocol comes from the adapter, never a config switch on a QQ entry.
-        if id_kind not in {"onebot", "weixin", "wechat_native"}:
+    def from_mapping(cls, raw: Mapping[str, Any], *, id_kind: str = "wechat_native") -> "GateSettings":
+        if id_kind != "wechat_native":
             raise ConfigurationError("unsupported_identity_kind")
         def strings(key: str, *, ids: bool = False) -> tuple[str, ...]:
             value = raw.get(key, [])
-            if not isinstance(value, list) or len(value) > 32:
+            if not isinstance(value, list) or (len(value) > 32 and not ids):
                 raise ConfigurationError(f"invalid_{key}")
             out = []
             for item in value:
                 if not isinstance(item, str) or not item.strip():
                     raise ConfigurationError(f"invalid_{key}")
-                if ids and id_kind == "wechat_native" and item != item.strip():
+                if ids and item != item.strip():
                     raise ConfigurationError(f"invalid_{key}")
                 item = item.strip()
-                if len(item) > (512 if key == "wake_regex" else 128):
+                if len(item) > 128:
                     raise ConfigurationError(f"invalid_{key}")
                 if ids:
                     native_validator = native_group_id if key == "allowed_group_ids" else native_person_id
-                    if ((id_kind == "onebot" and (not item.isdecimal() or int(item) <= 0))
-                            or (id_kind == "weixin" and opaque_id(item) is None)
-                            or (id_kind == "wechat_native" and native_validator(item) is None)):
+                    if native_validator(item) is None:
                         raise ConfigurationError(f"invalid_{key}")
                 out.append(item)
             return tuple(dict.fromkeys(out))
@@ -189,27 +165,14 @@ class GateSettings:
         bot = raw.get("bot_self_id", "")
         if not isinstance(platform, str) or not isinstance(bot, str):
             raise ConfigurationError("invalid_identity")
-        if id_kind == "wechat_native" and bot != bot.strip():
+        if bot != bot.strip():
             raise ConfigurationError("invalid_bot_self_id")
         platform, bot = platform.strip(), bot.strip()
-        if len(platform) > 128 or ":" in platform:
+        if (len(platform) > 128 or ":" in platform or
+                (platform and (not platform.isprintable() or any(char.isspace() for char in platform)))):
             raise ConfigurationError("invalid_platform_id")
-        if bot and ((id_kind == "onebot" and (not bot.isdecimal() or int(bot) <= 0 or len(bot) > 32))
-                    or (id_kind == "weixin" and opaque_id(bot) is None)
-                    or (id_kind == "wechat_native" and native_person_id(bot) is None)):
+        if bot and native_person_id(bot) is None:
             raise ConfigurationError("invalid_bot_self_id")
-        if id_kind == "weixin":
-            if platform and opaque_id(platform) is None:
-                raise ConfigurationError("invalid_platform_id")
-            if bot and bot != platform:
-                raise ConfigurationError("invalid_weixin_self_id")
-            if strings("allowed_group_ids", ids=True):
-                raise ConfigurationError("weixin_private_only")
-        if id_kind == "wechat_native":
-            if platform and opaque_id(platform) is None:
-                raise ConfigurationError("invalid_platform_id")
-            if len(strings("admin_private_ids", ids=True)) > 1:
-                raise ConfigurationError("wechat_native_single_private_binding")
         if enabled and (not platform or not bot):
             raise ConfigurationError("missing_identity")
         mode = raw.get("mode", MODE)
@@ -243,11 +206,10 @@ class GateSettings:
             platform_id=platform,
             bot_self_id=bot,
             admin_private_ids=frozenset(strings("admin_private_ids", ids=True)),
+            allowed_private_ids=frozenset(strings("allowed_private_ids", ids=True)),
             memory_admin_ids=(frozenset(strings("memory_admin_ids", ids=True))
                               if mode == ROLEPLAY_MODE else frozenset()),
             allowed_group_ids=frozenset(strings("allowed_group_ids", ids=True)),
-            wake_names=strings("wake_names"),
-            wake_regex=strings("wake_regex"),
             enabled=enabled,
             mode=mode,
             provider_id=provider_id,
@@ -271,58 +233,15 @@ class Envelope:
     received_at: float = 0.0
     post_type: str = "message"
     input_modality: str = "text"
+    display_name: str = ""
+    image_data: bytes = b""
+    image_error: str = ""
+    image_future: Any = None
 
     @property
     def session(self) -> str:
         target = self.group_id if self.kind == "group" else self.sender_id
         return f"{self.platform_id}:{self.kind}:{target}"
-
-
-class WakeMatcher:
-    """Use regex's interruptible timeout, never stdlib re in a worker thread."""
-
-    def __init__(
-        self,
-        names: tuple[str, ...],
-        patterns: tuple[str, ...],
-        report: Callable[[str], None],
-        regex_backend: Any = None,
-    ) -> None:
-        self.names = names
-        self.report = report
-        self.disabled: set[int] = set()
-        self.patterns = []
-        if patterns:
-            try:
-                backend = regex_backend or importlib.import_module("regex")
-                self.patterns = [backend.compile(pattern) for pattern in patterns]
-            except ImportError:
-                raise ConfigurationError("regex_dependency_missing") from None
-            except Exception:
-                raise ConfigurationError("invalid_wake_regex") from None
-
-    def matches(self, text: str) -> bool:
-        # Bound matching input as well as per-pattern and total execution time.
-        if len(text) > 4096:
-            self.report("wake_text_too_long")
-            return False
-        if any(name in text for name in self.names):
-            return True
-        deadline = time.perf_counter() + 0.020
-        for index, pattern in enumerate(self.patterns):
-            if index in self.disabled:
-                continue
-            remaining = deadline - time.perf_counter()
-            if remaining <= 0:
-                self.report("regex_total_budget")
-                break
-            try:
-                if pattern.search(text, timeout=min(0.005, remaining)):
-                    return True
-            except TimeoutError:
-                self.disabled.add(index)
-                self.report(f"regex_timeout_{index}")
-        return False
 
 
 class ReceiptStore:
@@ -541,7 +460,6 @@ class GateService:
         self, settings: GateSettings, store: ReceiptStore,
         emit: Callable[[dict[str, Any]], None] | None = None,
         enabled: Callable[[], bool] | None = None,
-        regex_backend: Any = None,
         shared_parallel: asyncio.Semaphore | None = None,
     ) -> None:
         self.settings = settings
@@ -556,8 +474,6 @@ class GateService:
         self._sends: set[asyncio.Task] = set()
         self._sessions: dict[str, asyncio.Lock] = {}
         self._parallel = shared_parallel if shared_parallel is not None else asyncio.Semaphore(settings.max_parallel_sends)
-        self.matcher = WakeMatcher(settings.wake_names, settings.wake_regex,
-                                   lambda code: self._log(code), regex_backend)
 
     def _log(self, code: str, event: Envelope | None = None, **fields: Any) -> None:
         record = {"component": "roleplay_gateway", "code": code, **fields}
@@ -587,17 +503,15 @@ class GateService:
             return "not_message"
         if event.sender_id == event.bot_self_id:
             return "self_message"
-        if self.settings.id_kind == "weixin" and (event.kind != "private" or opaque_id(event.sender_id) is None):
-            return "invalid_sender_or_kind"
-        if self.settings.id_kind == "wechat_native" and (
-                event.kind not in ("group", "private") or (event.kind == "group" and native_group_id(event.group_id) is None)
+        if (event.kind not in ("group", "private")
+                or (event.kind == "group" and native_group_id(event.group_id) is None)
                 or native_person_id(event.sender_id) is None):
             return "invalid_sender_or_kind"
         if event.kind == "private":
-            return None if event.sender_id in self.settings.admin_private_ids else "private_not_allowed"
+            return None if event.sender_id in self.settings.allowed_private_ids else "private_not_allowed"
         if event.kind != "group" or event.group_id not in self.settings.allowed_group_ids:
             return "group_not_allowed"
-        if event.bot_self_id not in event.mentions and not self.matcher.matches(event.text):
+        if event.bot_self_id not in event.mentions:
             return "wake_not_matched"
         return None
 

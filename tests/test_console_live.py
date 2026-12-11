@@ -16,13 +16,16 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'scripts'))
 import console_container_snapshot as reader
-import console_data_bridge as bridge
+from scripts import console_data_bridge as bridge
 from serve_console_preview import PreviewHandler, ThreadingHTTPServer
 from plugins.astrbot_plugin_roleplay_gateway.memory_store import MemoryStore
 
 
 class SnapshotTests(unittest.TestCase):
     def setUp(self):
+        speech = patch.object(reader, "safe_speech_config", return_value={"status":"missing", "scope":"host", "enabled":False, "accountEnabled":False, "recognitionModel":"", "speechModel":""})
+        speech.start()
+        self.addCleanup(speech.stop)
         self.temp = tempfile.TemporaryDirectory(prefix='console-fixture-')
         self.addCleanup(self.temp.cleanup)
         self.data = Path(self.temp.name)
@@ -33,8 +36,8 @@ class SnapshotTests(unittest.TestCase):
         self.config = {'persona_filename': 'persona.txt', 'persona_id': 'fixture-role',
                        'persona_name': '星星', 'persona_sha256': hashlib.sha256(self.prompt.encode()).hexdigest(),
                        'provider_id': 'fixture-model', 'native_bridge_token': 'SECRET_CANARY',
-                       'native_self_id': 'PRIVATE_SELF', 'allowed_group_ids': ['PRIVATE_GROUP'],
-                       'enabled': True, 'native_enabled': True, 'reply_pacing': {'probability': 0.6, 'secret': 'SECRET_CANARY'}}
+                       'native_self_id': 'PRIVATE_SELF', 'native_allowed_group_ids': ['PRIVATE_GROUP'],
+                       'native_enabled': True, 'reply_pacing': {'first_delay_min': 3, 'secret': 'SECRET_CANARY'}}
         self.write_config()
         (self.data / 'cmd_config.json').write_text(json.dumps({'provider': [
             {'id': 'fixture-model', 'model': 'test-model', 'enable': True, 'api_key': 'SECRET_CANARY'}]}), encoding='utf-8-sig')
@@ -60,16 +63,18 @@ class SnapshotTests(unittest.TestCase):
     def bootstrap(self):
         return reader.collect(data=self.data)
 
-    def test_metadata_excludes_secrets_and_personal_identifiers(self):
+    def test_metadata_excludes_secrets_but_retains_scoped_peer_routing_ids(self):
         data = self.bootstrap()
         text = json.dumps(data)
-        for forbidden in ('SECRET_CANARY', 'PRIVATE_SELF', 'PRIVATE_GROUP', 'peer-A-private', 'peer-B-private', 'api_key', 'native_bridge_token'):
+        for forbidden in ('SECRET_CANARY', 'PRIVATE_SELF', 'PRIVATE_GROUP', 'api_key', 'native_bridge_token'):
             self.assertNotIn(forbidden, text)
+        self.assertEqual({row['peerId'] for row in data['sessions']}, {'peer-A-private','peer-B-private'})
+        self.assertTrue(all(row['peerLabel'].startswith('••••') for row in data['sessions']))
         self.assertEqual(data['persona']['prompt'], self.prompt)
         self.assertEqual(data['config']['model'], 'test-model')
         self.assertEqual([s['turnCount'] for s in data['sessions']], [4, 4])
         self.assertEqual(len({s['id'] for s in data['sessions']}), 2)
-        self.assertEqual([s['status'] for s in data['sources']], ['ready', 'missing', 'missing'])
+        self.assertEqual([s['status'] for s in data['sources']], ['ready'])
 
     def test_current_epoch_namespace_and_cursor_isolation(self):
         s = self.bootstrap()['sessions'][0]
@@ -138,6 +143,14 @@ class SnapshotTests(unittest.TestCase):
 
 
 class BridgeTests(unittest.TestCase):
+    def test_management_preserves_explicit_http_rejection(self):
+        for code, status in [('model_auth_failed', 400), ('revision_conflict', 409), ('management_failed', 503)]:
+            result = subprocess.CompletedProcess([], 0, json.dumps({'ok': False, 'error': code, 'httpStatus': status}).encode(), b'')
+            with self.subTest(code=code), patch.object(bridge.subprocess, 'run', return_value=result):
+                with self.assertRaises(bridge.BridgeError) as exc:
+                    bridge.manage_live({'op': 'settings'})
+                self.assertEqual((exc.exception.code, exc.exception.status), (code, status))
+
     def test_query_bounds_duplicate_and_unknown_parameters(self):
         identifier = 'a' * 32
         self.assertEqual(bridge.request_args('/api/live/bootstrap', ''), ['bootstrap'])
@@ -184,7 +197,7 @@ class HttpTests(unittest.TestCase):
             return response.status, dict(response.getheaders()), response.read()
 
     def test_same_origin_read_and_no_store(self):
-        with patch('serve_console_preview.fetch_live', return_value={'readOnly': True}) as fetch:
+        with patch('serve_console_preview.OFFLINE.fetch', return_value={'readOnly': True}) as fetch:
             status, headers, data = self.request({'Host': '127.0.0.1:5178', 'X-Console-Read': '1', 'Sec-Fetch-Site': 'same-origin'})
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(data), {'readOnly': True})
@@ -197,18 +210,18 @@ class HttpTests(unittest.TestCase):
         cases = ({'Host': '127.0.0.1:5178'}, {**base, 'Host': 'evil.test:5178'},
                  {**base, 'Origin': 'https://evil.test'}, {**base, 'Sec-Fetch-Site': 'cross-site'},
                  {**base, 'Origin': 'null'}, {**base, 'Sec-Fetch-Site': 'same-site'})
-        with patch('serve_console_preview.fetch_live') as fetch:
+        with patch('serve_console_preview.OFFLINE.fetch') as fetch:
             for headers in cases:
                 self.assertEqual(self.request(headers)[0], 403)
         fetch.assert_not_called()
 
     def test_error_and_non_get_have_no_write_path(self):
         headers = {'Host': '127.0.0.1:5178', 'X-Console-Read': '1'}
-        with patch('serve_console_preview.fetch_live', side_effect=bridge.BridgeError('runtime_unavailable')):
+        with patch('serve_console_preview.OFFLINE.fetch', side_effect=bridge.BridgeError('runtime_unavailable')):
             status, _, data = self.request(headers)
         self.assertEqual(status, 503)
         self.assertEqual(json.loads(data), {'error': 'runtime_unavailable'})
-        with patch('serve_console_preview.fetch_live') as fetch:
+        with patch('serve_console_preview.OFFLINE.fetch') as fetch:
             self.assertEqual(self.request(headers, 'POST')[0], 403)
             for method in ('PUT', 'DELETE', 'PATCH', 'OPTIONS'):
                 self.assertEqual(self.request(headers, method)[0], 501)

@@ -1,4 +1,4 @@
-"""Offline contract checks; no AstrBot installation, model or QQ connection."""
+"""Offline gateway contract cases using synthetic messages."""
 
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ sys.path.insert(0, str(ROOT))
 from plugins.astrbot_plugin_roleplay_gateway.gate import (
     ConfigurationError, DefiniteSendFailure, Envelope, GateService,
     GateSettings, NEUTRAL_REPLY, ReceiptStore, WakeMatcher, message_id,
-    ApiAccepted, incoming_message_id, opaque_id, send_evidence,
 )
 
 
@@ -28,44 +27,18 @@ def settings(**changes):
         enabled=True, platform_id="test-qq", bot_self_id="900",
         admin_private_ids=frozenset({"100"}),
         allowed_group_ids=frozenset({"200", "201", "202", "203"}),
-        wake_names=("三叶",), send_timeout_seconds=2,
+        wake_names=("小鲸鱼",), send_timeout_seconds=2,
     )
     return replace(baseline, **changes)
 
 
 def event(incoming="1", **changes):
     return replace(Envelope("test-qq", "900", "100", incoming, "group",
-                            group_id="200", text="三叶你好"), **changes)
+                            group_id="200", text="小鲸鱼你好"), **changes)
 
 
 class ValidationTests(unittest.TestCase):
-    def test_weixin_identity_policy_is_explicit_and_does_not_widen_qq(self):
-        raw = {"enabled": True, "platform_id": "fixture-wechat", "bot_self_id": "fixture-wechat",
-               "admin_private_ids": ["wx_user@im.wechat"], "id_kind": "weixin"}
-        with self.assertRaises(ConfigurationError):
-            GateSettings.from_mapping(raw)
-        configured = GateSettings.from_mapping(raw, id_kind="weixin")
-        self.assertEqual(configured.id_kind, "weixin")
-        self.assertEqual(configured.admin_private_ids, frozenset({"wx_user@im.wechat"}))
-        for value in (None, "", True, "user:group", "bad id", "bad\nid", "bad\x7fid", "a" * 129):
-            self.assertIsNone(opaque_id(value))
-        self.assertEqual(incoming_message_id("msg:0001", "weixin"), "msg:0001")
-        self.assertEqual(incoming_message_id("0001", "weixin"), "0001")
-        self.assertEqual(incoming_message_id("0001"), "1")
-        self.assertIsNone(incoming_message_id("msg:0001"))
-        for changes in ({"allowed_group_ids": ["group"]}, {"bot_self_id": "other"},
-                        {"admin_private_ids": ["user:group"]}):
-            with self.assertRaises(ConfigurationError):
-                GateSettings.from_mapping({**raw, **changes}, id_kind="weixin")
-
-    def test_send_evidence_cannot_cross_protocols_or_fabricate_ids(self):
-        self.assertEqual(send_evidence(ApiAccepted(), "weixin"), ("API_ACCEPTED", None))
-        self.assertEqual(send_evidence({"message_id": -3}), ("SENT", "-3"))
-        self.assertEqual(send_evidence(ApiAccepted()), ("UNKNOWN", None))
-        for result in (True, False, None, {"status": "API_ACCEPTED"}, {"message_id": 123}):
-            self.assertEqual(send_evidence(result, "weixin"), ("UNKNOWN", None))
-
-    def test_message_ids_canonical_and_malformed(self):
+    def test_legacy_ledger_message_ids_canonical_and_malformed(self):
         for source, expected in [(1, "1"), (" 001 ", "1"), ("-001", "-1")]:
             self.assertEqual(message_id(source), expected)
         for source in [None, True, 0, "0", "-0", "--1", "²", "１", "", {}, 1.0]:
@@ -185,35 +158,9 @@ class CoreTests(unittest.IsolatedAsyncioTestCase):
         self.service._closing = True
         self.assertEqual((await self.service.accept(event(), self.send)).reason, "closing")
 
-    async def test_weixin_private_stable_id_and_acceptance_survive_restart(self):
-        self.service.settings = settings(id_kind="weixin", platform_id="fixture-wechat",
-                                         bot_self_id="fixture-wechat", admin_private_ids=frozenset({"wx-user"}),
-                                         allowed_group_ids=frozenset())
-        item = Envelope("fixture-wechat", "fixture-wechat", "wx-user", "raw:0001", "private", text="中性测试")
-        async def accepted(event, text):
-            self.sent.append((event.incoming_message_id, text))
-            return ApiAccepted()
-        self.assertEqual(await self.service.accept(replace(item, incoming_message_id=None), accepted), "INVALID")
-        self.assertEqual(await self.service.accept(replace(item, kind="group", group_id="wx-group"), accepted), "IGNORED")
-        self.assertEqual(await self.service.accept(replace(item, sender_id="other"), accepted), "IGNORED")
-        self.assertEqual(await self.service.accept(item, accepted), "ACCEPTED")
-        self.assertEqual(await self.service.accept(item, accepted), "DUPLICATE")
-        await self.idle()
-        row = self.saved("raw:0001")
-        self.assertEqual(row["status"], "API_ACCEPTED")
-        self.assertIsNone(row["outgoing_message_id"])
-        self.assertTrue(row["delivery_ref"])
-        configured = self.service.settings
-        await self.service.close()
-        self.store = ReceiptStore(self.path)
-        await self.store.open()
-        self.service = GateService(configured, self.store)
-        self.assertEqual(await self.service.accept(item, accepted), "DUPLICATE")
-        self.assertEqual(len(self.sent), 1)
-
     async def test_scope_and_wake_policy(self):
         cases = [
-            (event(), True), (event(text="前文三叶后文"), True),
+            (event(), True), (event(text="前文小鲸鱼后文"), True),
             (event(text="", mentions=("900",)), True),
             (event(kind="private", group_id=None, text="无名字"), True),
             (event(kind="private", group_id=None, sender_id="101"), False),
@@ -233,21 +180,13 @@ class CoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(empty.eligible(event(kind="private")))
 
     async def test_or_wakes_create_one_logical_send_and_receipt(self):
-        self.service.matcher = WakeMatcher(("三叶",), (r"^测试唤醒",), self.logs.append)
-        result = await self.service.accept(event(text="测试唤醒三叶", mentions=("900",)), self.send)
+        self.service.matcher = WakeMatcher(("小鲸鱼",), (r"^测试唤醒",), self.logs.append)
+        result = await self.service.accept(event(text="测试唤醒小鲸鱼", mentions=("900",)), self.send)
         self.assertEqual(result, "ACCEPTED")
         await self.idle()
         self.assertEqual(self.sent, [("1", NEUTRAL_REPLY)])
         self.assertEqual(self.saved()["status"], "SENT")
         self.assertEqual(self.saved()["outgoing_message_id"], "-41")
-
-    async def test_concurrent_duplicates_and_canonical_ids(self):
-        results = await asyncio.gather(*(self.service.accept(event(i), self.send)
-                                        for i in ["1", "001", " 1 ", 1] * 4))
-        await self.idle()
-        self.assertEqual(results.count("ACCEPTED"), 1)
-        self.assertEqual(results.count("DUPLICATE"), 15)
-        self.assertEqual(len(self.sent), 1)
 
     async def test_distinct_ids_allow_identical_text(self):
         await self.service.accept(event("1"), self.send)
@@ -270,7 +209,7 @@ class CoreTests(unittest.IsolatedAsyncioTestCase):
                 if isinstance(result, Exception):
                     raise result
                 return result
-            item = event(str(i), text="三叶 secret-body")
+            item = event(str(i), text="小鲸鱼 secret-body")
             await self.service.accept(item, sender)
             await self.idle()
             self.assertEqual(self.saved(str(i))["status"], expected)

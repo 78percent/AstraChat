@@ -1,0 +1,66 @@
+/* Follow the bottom sidebar anchor without retaining a clip around detail cards. */
+.sidebar-bottom .account-dropdown {
+  transform-origin: left bottom;
+  animation: account-menu-reveal-up 220ms cubic-bezier(.22, 1, .36, 1);
+}
+
+.sidebar-bottom .account-info-card {
+  transform-origin: left bottom;
+  animation: account-detail-reveal-right 200ms cubic-bezier(.22, 1, .36, 1);
+}
+
+.sidebar-bottom .wechat-detection {
+  transform-origin: center bottom;
+  animation: account-detection-reveal-up 180ms ease-out;
+}
+
+@keyframes account-menu-reveal-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+    clip-path: inset(82% -64px -64px -64px round 16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    clip-path: inset(-64px round 16px);
+  }
+}
+
+@keyframes account-detail-reveal-right {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+    clip-path: inset(-64px 82% -64px -64px round 16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+    clip-path: inset(-64px round 16px);
+  }
+}
+
+@keyframes account-detection-reveal-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 900px) {
+  .sidebar-bottom .account-info-card {
+    animation-name: account-menu-reveal-up;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-bottom .account-dropdown,
+  .sidebar-bottom .account-info-card,
+  .sidebar-bottom .wechat-detection {
+    animation: none;
+  }
+}

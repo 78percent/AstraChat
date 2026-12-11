@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "runtime/wechat-native"
 PYTHONW = ROOT / ".runtime/wechat-native/.venv/Scripts/pythonw.exe"
 WORKBENCH = "http://127.0.0.1:6185/#/extension/plugins/astrbot_plugin_roleplay_gateway?open_config=astrbot_plugin_roleplay_gateway"
-TITLE = "三叶微信"
+TITLE = "小鲸鱼微信"
 
 
 def read_json(path):

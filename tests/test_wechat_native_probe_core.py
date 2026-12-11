@@ -38,7 +38,7 @@ class NativeProbeTests(unittest.TestCase):
         self.assertEqual(self.probe.summary()["counts"]["admissions"], 1)
 
     def test_only_exact_new_nonce_binds_room(self):
-        for body in ("ordinary unrelated text", "三叶 原生测试 old_nonce", self.probe.command + " "):
+        for body in ("ordinary unrelated text", "小鲸鱼 原生测试 old_nonce", self.probe.command + " "):
             with self.subTest(body=body):
                 self.setUp()
                 self.assertFalse(self.probe.observe(self.raw(text=("wxid_member:\n" + body).encode()), 10))

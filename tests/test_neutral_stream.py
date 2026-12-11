@@ -18,7 +18,7 @@ from plugins.astrbot_plugin_roleplay_gateway.gate import (
 from plugins.astrbot_plugin_roleplay_gateway.neutral_stream import (
     NEUTRAL_SYSTEM_PROMPT, NeutralStreamService, StreamSafetyGuard,
 )
-from plugins.astrbot_plugin_roleplay_gateway.provider_gate import AttemptResult
+from plugins.astrbot_plugin_roleplay_gateway.provider_gate import AttemptResult, ProviderAttemptError
 from plugins.astrbot_plugin_roleplay_gateway.segment_delivery import SegmentLedger
 from plugins.astrbot_plugin_roleplay_gateway.stream_reply import ReplyLimits
 
@@ -153,6 +153,30 @@ class NeutralStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum(len(a.calls) for a in self.adapters), 1)
         self.assertNotIn('must-not-leak', repr(self.logs))
         self.assertFalse(self.service.blocked)
+
+    async def test_provider_failure_logs_static_detail_without_masking_event_code(self):
+        async def fail(parts, delta):
+            raise ProviderAttemptError('provider_timeout')
+        self.behavior = fail
+        await self.dispatch()
+        records = [row for row in self.logs if row['code'] == 'provider_attempt_failed']
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]['reason'], 'provider_timeout')
+        self.assertEqual((await self.row())['reason'], 'provider_failed')
+        self.assertEqual(self.outputs, [])
+
+    async def test_provider_failure_keeps_cause_type_without_exception_text(self):
+        async def fail(parts, delta):
+            try:
+                raise OSError('private transport details')
+            except OSError:
+                raise ProviderAttemptError('provider_request_failed') from None
+        self.behavior = fail
+        await self.dispatch()
+        record = next(row for row in self.logs if row['code'] == 'provider_attempt_failed')
+        self.assertEqual(record.get('error_type'), 'OSError')
+        self.assertNotIn('private transport details', repr(self.logs))
+        self.assertEqual(self.outputs, [])
 
     async def test_partial_stream_records_only_confirmed_segments(self):
         first = asyncio.Event()

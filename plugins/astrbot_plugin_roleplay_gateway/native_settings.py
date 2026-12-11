@@ -1,4 +1,4 @@
-"""Independent settings for the locally bound real WeChat group bridge."""
+"""Settings for the local desktop WeChat bridge."""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -21,8 +21,7 @@ def settings_from_config(config: Mapping) -> GateSettings:
     if type(enabled) is not bool:
         raise ConfigurationError("invalid_native_enabled")
     platform = config.get("native_platform_id", PLATFORM_ID)
-    if platform != PLATFORM_ID or platform in (
-            config.get("platform_id"), config.get("wechat_platform_id")):
+    if platform != PLATFORM_ID:
         raise ConfigurationError("native_platform_identity_conflict")
     pacing = config.get("reply_pacing", {})
     if not isinstance(pacing, Mapping):
@@ -33,15 +32,14 @@ def settings_from_config(config: Mapping) -> GateSettings:
     raw.update(
         enabled=enabled, platform_id=platform,
         bot_self_id=config.get("native_self_id", ""),
-        admin_private_ids=config.get("native_allowed_private_ids", []), allowed_group_ids=config.get("native_allowed_group_ids", []),
+        allowed_private_ids=config.get("native_allowed_private_ids", []),
+        admin_private_ids=config.get("native_admin_ids", []), allowed_group_ids=config.get("native_allowed_group_ids", []),
         memory_admin_ids=config.get("native_admin_ids", []),
-        wake_names=config.get("native_wake_names", config.get("wake_names", [])),
-        wake_regex=config.get("native_wake_regex", config.get("wake_regex", [])),
         reply_pacing=pacing,
     )
     settings = GateSettings.from_mapping(raw, id_kind="wechat_native")
     if enabled:
         bridge_token(config)
-        if settings.mode != ROLEPLAY_MODE or len(settings.allowed_group_ids) != 1:
+        if settings.mode != ROLEPLAY_MODE:
             raise ConfigurationError("native_roleplay_group_binding_required")
     return settings

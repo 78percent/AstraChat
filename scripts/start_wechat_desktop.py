@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.wechat_native_bridge import DATA, load_settings
 from scripts.wechat_native_bridge import single_bridge as single_bridge  # Public lock used by the session supervisor.
-from scripts.wechat_native_bridge_core import BridgeError
+from scripts.wechat.native.bridge_core import BridgeError
 from scripts.control_native_wechat import control as local_control
 
 PYTHON = ROOT / ".runtime/wechat-native/.venv/Scripts/python.exe"
@@ -50,6 +50,7 @@ ERRORS = {
     "docker_timeout": "Docker Desktop 未能就绪，请查看它显示的错误后重试。",
     "docker_wrong_engine": "Docker 当前不是 Linux 容器模式。",
     "astrbot_container_missing": "当前项目的 AstrBot 容器不存在，需先恢复原有部署。",
+    "astrbot_mount_mismatch": "AstrBot 容器仍指向其他部署目录；请修复容器挂载后再启动，现有数据未被覆盖。",
     "astrbot_not_ready": "AstrBot 的微信服务尚未就绪，请查看 Docker Desktop 中 astrbot 的日志。",
     "configuration_mismatch": "微信桥接与 AstrBot 的已有绑定不一致，已保留原配置并停止启动。",
     "native_disabled": "已有配置关闭了微信机器人，未擅自更改开关。",
@@ -79,6 +80,12 @@ def emit(message):
 
 def record(stage, reason, **fields):
     DATA.mkdir(parents=True, exist_ok=True)
+    # Cleanup replaces reason; retain the last observed startup boundary.
+    steps = {"docker": 0, "astrbot": 1, "wechat_login": 2, "verify_heartbeat": 3}
+    if stage == "starting" and reason in steps:
+        fields["startup_step"] = steps[reason]
+    elif stage == "waiting_for_wechat":
+        fields["startup_step"] = 2
     value = {**_STATE, **SESSION_FIELDS, "stage": stage, "reason": reason,
              "updated_at": time.time(), **fields}
     if _STARTED_AT is not None:
@@ -229,11 +236,39 @@ def ensure_docker(docker, timeout=180):
     raise StartupError("docker_timeout")
 
 
+def require_current_mounts(mounts):
+    """Reject a container bound to another copy before starting any services."""
+    expected = {
+        "/AstrBot/data": (ROOT / "runtime/astrbot", True),
+        "/AstrBot/data/roleplay": (ROOT / "runtime/roleplay", True),
+        "/AstrBot/data/plugins/astrbot_plugin_roleplay_gateway":
+            (ROOT / "plugins/astrbot_plugin_roleplay_gateway", False),
+    }
+    if not isinstance(mounts, list):
+        raise StartupError("astrbot_mount_mismatch")
+    for destination, (source, writable) in expected.items():
+        matches = [m for m in mounts if isinstance(m, dict) and m.get("Destination") == destination]
+        if len(matches) != 1:
+            raise StartupError("astrbot_mount_mismatch")
+        mount = matches[0]
+        try:
+            same = isinstance(mount.get("Source"), str) and Path(mount["Source"]).resolve() == source.resolve()
+        except (OSError, ValueError):
+            same = False
+        if not same or mount.get("RW") is not writable:
+            raise StartupError("astrbot_mount_mismatch")
+
+
 def start_astrbot(docker):
     existing = command([docker, "compose", "ps", "--all", "--quiet", "astrbot"])
     if existing.returncode or not existing.stdout.strip():
         raise StartupError("astrbot_container_missing")
-    state = json_command([docker, "inspect", "--format", "{{json .State}}", existing.stdout.strip()])
+    container_id = existing.stdout.strip()
+    if len(container_id.splitlines()) != 1:
+        raise StartupError("invalid_response")
+    inspection = json_command([docker, "inspect", "--format", "{{json .}}", container_id])
+    require_current_mounts(inspection.get("Mounts"))
+    state = inspection.get("State", {})
     if state.get("Running") is not True:
         result = command([docker, "start", existing.stdout.strip()], timeout=60)
         if result.returncode:
@@ -396,6 +431,7 @@ def wait_heartbeat(first, timeout=12):
 def start():
     global _STARTED_AT
     _STARTED_AT = time.monotonic()
+    record("starting", "docker", startup_error=None)
     docker = validate_local()
     timings = {}
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="wechat-precheck") as pool:
@@ -405,7 +441,7 @@ def start():
         ensure_docker(docker)
         timings["docker_ready"] = round(time.monotonic() - _STARTED_AT, 3)
         record("starting", "astrbot")
-        emit("[2/4] 正在启动三叶回复服务……")
+        emit("[2/4] 正在启动小鲸鱼回复服务……")
         container_started = start_astrbot(docker)
         # Open the configuration UI as soon as HTTP is ready, including while
         # WeChat is waiting for login. Native readiness is checked separately.
@@ -429,11 +465,11 @@ def start():
     timings["ready"] = round(time.monotonic() - _STARTED_AT, 3)
     record("ready", "wechat_connected", process_lock_held=True, connected=True,
            heartbeat_updated_at=final["updated_at"], timings=timings.copy())
-    emit("微信监听已连接，可在原来的 test 群 @机器人或叫她的名字发消息。")
+    emit("微信监听已连接；沿用已授权会话及现有唤醒规则。")
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="一键启动现有三叶微信机器人")
+    parser = argparse.ArgumentParser(description="一键启动现有小鲸鱼微信机器人")
     parser.add_argument("--check", action="store_true", help="仅检查本地环境，不启动服务")
     parser.add_argument("--console", action="store_true", help="使用命令行控制窗口")
     args = parser.parse_args(argv)

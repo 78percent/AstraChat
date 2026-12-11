@@ -138,16 +138,16 @@ class NativeSearchTests(unittest.IsolatedAsyncioTestCase):
 class FactoryTests(unittest.TestCase):
     def test_disabled_has_no_native_import_or_credential_lookup(self):
         with patch.object(tools, "_load_native_search", side_effect=AssertionError("not called")):
-            self.assertIsNone(tools.create_lookup_service(object(), object(), {}))
+            self.assertIsNone(tools.create_lookup_service(Path("unused-fixture"), {}, search_model=lambda: ""))
 
-    def test_enabled_factory_uses_existing_tool_and_validated_settings(self):
+    def test_enabled_factory_uses_lazy_kouri_chat_and_validated_settings(self):
         from plugins.astrbot_plugin_roleplay_gateway.online_lookup import OnlineLookupService
         with patch.object(tools, "_load_native_search", return_value=FakeTool()) as loaded:
-            service = tools.create_lookup_service(object(), provider(), {"enabled": True, "max_sources": 2})
+            service = tools.create_lookup_service(Path("unused-fixture"), {"enabled": True, "max_sources": 2}, search_model=lambda: "glm-5.1")
         self.assertIsInstance(service, OnlineLookupService)
         self.assertTrue(service.settings.enabled)
         self.assertEqual(service.settings.max_sources, 2)
-        loaded.assert_called_once()
+        loaded.assert_not_called()
 
     def test_contract_rejects_wrong_version_or_replaced_builtin(self):
         modules = {name: ModuleType(name) for name in (
@@ -166,19 +166,17 @@ class FactoryTests(unittest.TestCase):
             with self.assertRaisesRegex(tools.NativeSearchUnavailable, "contract_unavailable"):
                 tools._load_native_search(context)
 
-    def test_config_changes_require_reload_in_each_enabled_path(self):
-        import test_gateway_adapter as fixture
-        config = {"enabled": True, "mode": "neutral_receipt", "platform_id": "test-qq",
-                  "bot_self_id": "900", "admin_private_ids": ["100"],
-                  "allowed_group_ids": ["200"], "wake_names": ["三叶"], "wake_regex": []}
+    def test_lookup_config_changes_require_reload(self):
+        import gateway_fixture as fixture
+        config = {}
         plugin = fixture.adapter.RoleplayGateway(object(), config)
-        self.assertTrue(plugin._enabled())
+        self.assertTrue(plugin._lookup_unchanged())
         config["online_lookup"] = {"enabled": True}
-        self.assertFalse(plugin._enabled())
+        self.assertFalse(plugin._lookup_unchanged())
         config["online_lookup"] = {"enabled": False}
-        self.assertTrue(plugin._enabled())
+        self.assertTrue(plugin._lookup_unchanged())
         config["online_lookup"] = {"enabled": "false"}
-        self.assertFalse(plugin._enabled())
+        self.assertFalse(plugin._lookup_unchanged())
 
 
 if __name__ == "__main__":

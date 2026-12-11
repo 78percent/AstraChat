@@ -1,18 +1,6 @@
 {
-  "qq": {
-    "bot_account_id": "10000001",
-    "admin_account_ids": [
-      "10000002"
-    ],
-    "private_contact_allowlist": [
-      "10000002"
-    ],
-    "test_group_ids": [
-      "10000003"
-    ]
-  },
   "persona": {
     "source_file": "personas/example.txt",
-    "sha256": "516f14391dd68abbcf845aa6c8e10b5df8f73ca488bb8e12691b00b065f08d9e"
+    "sha256": "875be70546a2e5e472ad9fe76e78234e03540c2c73d3300a8241d2e79f0172c0"
   }
 }

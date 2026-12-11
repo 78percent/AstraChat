@@ -46,7 +46,6 @@ class SessionTests(unittest.TestCase):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
         self.directory = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
-        (self.directory / "compose.snowluma.yaml").touch()
         self.stack.enter_context(patch.object(session, "DATA", self.directory))
         self.stack.enter_context(patch.object(session, "ROOT", self.directory))
         self.stack.enter_context(patch.object(session.startup, "SESSION_FIELDS", {}, create=True))
@@ -124,7 +123,7 @@ class SessionTests(unittest.TestCase):
 
         self.control.side_effect = control
         self.processes.side_effect = [True, False, False]
-        responses = iter([reply("linux\n"), reply(), reply(), reply(), reply(), reply()])
+        responses = iter([reply("linux\n"), reply(), reply(), reply()])
 
         def command(arguments, **_):
             events.append(("docker", arguments))
@@ -134,8 +133,8 @@ class SessionTests(unittest.TestCase):
         session.shutdown_services("docker.exe")
         self.assertEqual(events[:2], [("native", "stop"), ("native", "status")])
         commands = [entry[1] for entry in events if entry[0] == "docker"]
-        self.assertEqual(commands[1], ["docker.exe", "compose", "stop", "--timeout", "20", "astrbot", "napcat"])
-        self.assertEqual(commands[3], ["docker.exe", "compose", "-f", "compose.snowluma.yaml", "stop", "--timeout", "20", "snowluma"])
+        self.assertEqual(commands[1], ["docker.exe", "compose", "stop", "--timeout", "20", "astrbot"])
+        self.assertEqual(commands[2], ["docker.exe", "compose", "ps", "--status", "running", "--quiet", "astrbot"])
         self.assertEqual(commands[-1], ["docker.exe", "desktop", "stop", "--detach"])
         self.assertFalse(any(args[1:3] == ["desktop", "status"] for args in commands))
         self.assertFalse(any("--force" in args for args in commands))
@@ -330,8 +329,10 @@ class SessionTests(unittest.TestCase):
 
     def test_start_failure_retains_static_reason_after_successful_cleanup(self):
         owner = FakeOwner()
+        def cleanup():
+            self.assertEqual(session.startup.SESSION_FIELDS.get('startup_error'), 'astrbot_not_ready')
         with patch.object(session.startup, "start", side_effect=session.startup.StartupError("astrbot_not_ready")), \
-                patch.object(session, "shutdown_services"):
+                patch.object(session, "shutdown_services", side_effect=cleanup):
             self.assertEqual(session.run_session(42, SESSION, owner_factory=lambda _: owner), 1)
         result = json.loads(session.result_path(SESSION).read_text("utf-8"))
         self.assertEqual(result["stage"], "stopped")

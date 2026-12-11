@@ -1,0 +1,27 @@
+name: astrachat-native
+
+services:
+  astrbot:
+    image: astrbot-roleplay-astrbot:4.29.1-gate1
+    container_name: astrachat-native
+    platform: linux/amd64
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      TZ: Asia/Shanghai
+    env_file:
+      - ${ASTRACHAT_NATIVE_MODEL_ENV:?Select an account first}
+    ports:
+      - "127.0.0.1:6208:6198"
+    volumes:
+      - ${ASTRACHAT_NATIVE_DATA:?Select an account first}:/AstrBot/data
+      - ./plugins/astrbot_plugin_roleplay_gateway:/AstrBot/data/plugins/astrbot_plugin_roleplay_gateway:ro
+    labels:
+      astrachat.account: ${ASTRACHAT_NATIVE_ACCOUNT_ID}
+      astrachat.session: ${ASTRACHAT_NATIVE_SESSION_ID}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

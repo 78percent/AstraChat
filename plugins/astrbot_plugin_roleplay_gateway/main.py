@@ -1,4 +1,4 @@
-"""AstrBot v4.29.1 adapter for receipts, neutral streams and scoped roleplay."""
+"""Desktop WeChat roleplay gateway for AstrBot v4.29.1."""
 
 from __future__ import annotations
 
@@ -9,79 +9,30 @@ import os
 import tempfile
 import time
 import uuid
-from collections.abc import Mapping
 
-from aiocqhttp.exceptions import ActionFailed
 from astrbot.api import AstrBotConfig, logger
-from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.event import filter
 from astrbot.api.star import Context, Star, StarTools, register
 
 from .gate import (
-    DefiniteSendFailure,
-    Envelope,
     GateService,
     GateSettings,
     ReceiptStore,
     ConfigurationError,
-    STREAM_MODE,
-    ROLEPLAY_MODE,
     STREAM_PROVIDER_ID,
-    message_id,
 )
-from .qq_text import format_qq_bubble
-from .memory_commands import is_memory_command
 
 
 PLUGIN_NAME = "astrbot_plugin_roleplay_gateway"
 
 
-def snapshot_event(event: AstrMessageEvent) -> Envelope:
-    """Take original OneBot text, not the prefix-stripped waking_check text."""
-    raw = event.message_obj.raw_message
-    if not isinstance(raw, Mapping):
-        raise ValueError("missing_onebot_event")
-    parts, mentions = [], []
-    segments = raw.get("message", [])
-    if not isinstance(segments, list):
-        raise ValueError("onebot_message_not_array")
-    for segment in segments:
-        if not isinstance(segment, Mapping):
-            continue
-        data = segment.get("data", {})
-        if not isinstance(data, Mapping):
-            continue
-        if segment.get("type") == "text" and isinstance(data.get("text"), str):
-            parts.append(data["text"])
-        elif segment.get("type") == "at":
-            mentions.append(str(data.get("qq", "")))
-        # reply and at-all do not become aliases or implicit wake conditions.
-    kind = raw.get("message_type", "other")
-    received_at = getattr(event, "created_at", None)
-    return Envelope(
-        platform_id=str(event.get_platform_id()),
-        bot_self_id=str(event.get_self_id()),
-        sender_id=str(event.get_sender_id()),
-        incoming_message_id=message_id(raw.get("message_id")),
-        kind=kind if kind in {"private", "group"} else "other",
-        group_id=str(event.get_group_id()) if kind == "group" else None,
-        text="".join(parts),
-        mentions=tuple(mentions),
-        received_at=float(received_at) if isinstance(received_at, (int, float)) else time.time(),
-        post_type=str(raw.get("post_type", "")),
-    )
-
-
-@register(PLUGIN_NAME, "Local", "QQ 与微信角色回复、隔离记忆及资料查询", "0.8.0")
+@register(PLUGIN_NAME, "Local", "个人微信角色回复、隔离记忆及资料查询", "0.8.0")
 class RoleplayGateway(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
         self.config = config
-        self.settings = GateSettings.from_mapping(config)
         from .online_lookup import LookupSettings
         self.lookup_settings = LookupSettings.from_mapping(config.get("online_lookup", {}))
-        self.service: GateService | None = None
-        self.wechat_settings: GateSettings | None = None
-        self.wechat_service: GateService | None = None
         self.native_settings: GateSettings | None = None
         self.native_service: GateService | None = None
         self.native_server = None
@@ -101,6 +52,10 @@ class RoleplayGateway(Star):
         self.console_admin = None
         self._console_busy = False
 
+    def _console_pending(self) -> bool:
+        """A durable edit barrier; no runtime database is opened by the host editor."""
+        return (StarTools.get_data_dir(PLUGIN_NAME) / 'console-offline-pending.json').exists()
+
     def _write_runtime_status(self, phase: str) -> None:
         """Publish service readiness independently of the configured log level.
 
@@ -112,7 +67,10 @@ class RoleplayGateway(Star):
                      and not getattr(service, "blocked", False)
                      and not getattr(service, "_closing", False))
             try:
-                active = enabled() is True and not self._terminated
+                # Temporary management pauses block messages, not startup of
+                # an otherwise configured/ready transport. This snapshot is
+                # not refreshed when the host removes its pending marker.
+                active = enabled(include_console_pause=False) is True and not self._terminated
             except Exception:
                 active = False
             lookup = getattr(service, "lookup", None)
@@ -127,8 +85,6 @@ class RoleplayGateway(Star):
             "terminated": self._terminated,
             "lookup_enabled": self.lookup_settings.enabled,
             "services": {
-                "qq": state(self.service, self._enabled),
-                "wechat": state(self.wechat_service, self._wechat_enabled),
                 "native": state(self.native_service, self._native_enabled,
                                 socket_ready=self.native_server is not None),
             },
@@ -168,27 +124,19 @@ class RoleplayGateway(Star):
     @staticmethod
     def _emit(record: dict) -> None:
         # Records contain identifiers/status only, never message text or exceptions.
-        logger.info(f"roleplay_gateway {json.dumps(record, ensure_ascii=True)}")
+        failed = (record.get("code") in {"provider_attempt_failed", "lookup_synthesis_failed"}
+                  or record.get("code") == "lookup_delivery" and record.get("mode") in {"synthesis_failed", "insufficient", "empty"}
+                  or record.get("code") == "lookup_result" and record.get("status") in {"error", "empty", "denied"}
+                  or record.get("code") == "stream_result" and record.get("status") in {"FAILED", "UNKNOWN"})
+        log = logger.warning if failed else logger.info
+        log(f"roleplay_gateway {json.dumps(record, ensure_ascii=True)}")
 
-    def _enabled(self) -> bool:
-        if self._console_busy:
-            return False
-        try:
-            pacing_unchanged = (self.settings.reply_pacing == type(self.settings.reply_pacing).from_mapping(
-                self.config.get("reply_pacing", {})))
-        except (ValueError, TypeError):
-            pacing_unchanged = False
-        persona_unchanged = (self.settings.mode != ROLEPLAY_MODE or all(
-            self.config.get(key, "") == getattr(self.settings, key)
-            for key in ("persona_id", "persona_name", "persona_filename", "persona_sha256")))
-        current_admins = self.config.get("memory_admin_ids", [])
-        admins_unchanged = (self.settings.mode != ROLEPLAY_MODE or (
-            isinstance(current_admins, list)
-            and all(isinstance(item, str) for item in current_admins)
-            and frozenset(item.strip() for item in current_admins) == self.settings.memory_admin_ids))
-        return (self._lookup_unchanged() and persona_unchanged and admins_unchanged and pacing_unchanged and self.config.get("enabled", False) is True
-                and self.config.get("mode", "neutral_receipt") == self.settings.mode
-                and self.config.get("provider_id", STREAM_PROVIDER_ID) == self.settings.provider_id)
+    def _make_lookup(self):
+        from .online_tools import create_lookup_service
+        return create_lookup_service(
+            self._profiles().data, self.config.get("online_lookup", {}),
+            search_model=lambda: self.config.get("console_search_model", ""),
+            config=lambda: self.config)
 
     def _lookup_unchanged(self) -> bool:
         try:
@@ -199,21 +147,22 @@ class RoleplayGateway(Star):
 
     async def _stream_provider(self, *, allow_missing: bool = False):
         """Resolve the one configured provider without starting a model request."""
-        getter = getattr(self.context, "get_provider_by_id", None)
-        if not callable(getter):
-            raise ConfigurationError("provider_lookup_unavailable")
         from .model_profiles import selected, profile_models
-        provider = getter(self.settings.provider_id)
-        if inspect.isawaitable(provider):
-            provider = await provider
-        if provider is None:
-            if allow_missing:
-                return None
-            raise ConfigurationError("neutral_stream_provider_missing")
         router = self._profiles()
-        router._deepseek_provider = provider
-        provider = router.resolve()
         profile = selected(self.config)
+        if profile == 'deepseek':
+            getter = getattr(self.context, "get_provider_by_id", None)
+            if not callable(getter):
+                raise ConfigurationError("provider_lookup_unavailable")
+            provider = getter(STREAM_PROVIDER_ID)
+            if inspect.isawaitable(provider):
+                provider = await provider
+            if provider is None:
+                if allow_missing:
+                    return None
+                raise ConfigurationError("neutral_stream_provider_missing")
+            router._deepseek_provider = provider
+        provider = router.resolve()
         self._check_stream_provider(provider, profile_models(self.config)[profile], profile)
         return provider
 
@@ -237,8 +186,6 @@ class RoleplayGateway(Star):
         async with self._startup_lock:
             self._write_runtime_status("initializing")
             try:
-                await self._initialize_service(allow_missing=True)
-                await self._initialize_wechat_service(allow_missing=True)
                 await self._initialize_native_service(allow_missing=True)
             finally:
                 self._write_runtime_status("initialized")
@@ -252,7 +199,7 @@ class RoleplayGateway(Star):
             bridge_token(self.config)
         except (TypeError, ValueError):
             return
-        from .console_admin import ConsoleAdmin
+        from .console.admin import ConsoleAdmin
         directory = StarTools.get_data_dir(PLUGIN_NAME)
         admin = ConsoleAdmin(self, directory.parents[1].resolve())
         try:
@@ -267,14 +214,12 @@ class RoleplayGateway(Star):
         async with self._startup_lock:
             self._write_runtime_status("loading")
             try:
-                await self._initialize_service(allow_missing=False)
-                await self._initialize_wechat_service(allow_missing=False)
                 await self._initialize_native_service(allow_missing=False)
             finally:
                 self._write_runtime_status("loaded")
 
-    def _native_enabled(self) -> bool:
-        if self._console_busy:
+    def _native_enabled(self, *, include_console_pause=True) -> bool:
+        if include_console_pause and (self._console_busy or self._console_pending()):
             return False
         from .native_settings import settings_from_config, bridge_token
         try:
@@ -285,6 +230,71 @@ class RoleplayGateway(Star):
                     and bridge_token(self.config) == self._native_token)
         except (TypeError, ValueError):
             return False
+
+    @staticmethod
+    async def _ensure_permitted_namespaces(memory, settings):
+        from .memory_store import Namespace
+        for kind, peers in (("group", settings.allowed_group_ids),
+                            ("private", settings.allowed_private_ids)):
+            for peer in peers:
+                await memory.snapshot(Namespace(settings.platform_id, kind, peer,
+                                                settings.persona_id), limit=0)
+
+    async def _apply_native_permissions(self, settings, removed, revision):
+        updates = {'native_allowed_group_ids': sorted(settings.allowed_group_ids),
+                   'native_allowed_private_ids': sorted(settings.allowed_private_ids),
+                   'native_permission_revision': revision}
+        self.native_settings = settings
+        self.config.update(updates)
+        service = self.native_service
+        if service is not None:
+            service.settings = settings
+            await self._ensure_permitted_namespaces(service.memory, settings)
+        admin = self.console_admin
+        features = getattr(admin, 'features', None) if admin is not None else None
+        if features is not None:
+            await features.revoke_conversations(removed)
+        if service is not None:
+            await service.revoke_conversations(removed)
+        def persist():
+            from .native_settings import settings_from_config
+            from .storage import atomic_json
+            self.config.update(updates)
+            current = settings_from_config(self.config)
+            self.native_settings = current
+            if self.native_service is not None:
+                self.native_service.settings = current
+            if self.native_server is not None:
+                self.native_server.settings = current
+            data = StarTools.get_data_dir(PLUGIN_NAME).parents[1].resolve()
+            path = data / 'config/astrbot_plugin_roleplay_gateway_config.json'
+            disk = json.loads(path.read_text(encoding='utf-8-sig'))
+            disk.update(updates)
+            atomic_json(path, disk)
+        if admin is not None:
+            async with admin.lock:
+                persist()
+        else:
+            persist()
+
+    async def _disable_native(self):
+        """Release only the native service after its owning host has stopped."""
+        self.config['native_enabled'] = False
+        admin = self.console_admin
+        features = getattr(admin, 'features', None) if admin is not None else None
+        if features is not None and self.native_service is not None:
+            current = self.native_service.settings
+            removed = {f'{current.platform_id}:{kind}:{peer}' for kind, peers in
+                       (('group', current.allowed_group_ids), ('private', current.allowed_private_ids)) for peer in peers}
+            await features.revoke_conversations(removed)
+        if self.native_server is not None:
+            await self.native_server.close()
+            self.native_server = None
+        if self.native_service is not None:
+            await self.native_service.close()
+            self.native_service = None
+        self._write_runtime_status('native_disabled')
+        return {'nativeDisabled': True, 'nativeQuiesced': True}
 
     async def _initialize_native_service(self, *, allow_missing: bool) -> None:
         if self._terminated or self.native_service is not None:
@@ -315,10 +325,14 @@ class RoleplayGateway(Star):
                 self._native_enabled, "_roleplay_native_safety_guard",
             )
             server_options = ({"research_enabled": True} if getattr(service, "lookup", None) is not None else {})
+            server_options['image_enabled'] = self.config.get('vision', {}).get('enabled', False)
             if self._native_voice_enabled:
                 server_options["voice_enabled"] = True
             server = NativeBridgeServer(settings, self._native_token,
-                                        accept=service.accept, emit=self._emit, **server_options)
+                                        accept=service.accept, emit=self._emit,
+                                        permissions_changed=self._apply_native_permissions,
+                                        account_id=self.config.get('native_account_id', ''),
+                                        session_id=self.config.get('native_session_id', ''), **server_options)
             await server.start(host="0.0.0.0", port=6198)
             self.native_service, self.native_server = service, server
             self._emit({"component": "roleplay_gateway", "code": "native_initialized",
@@ -341,65 +355,6 @@ class RoleplayGateway(Star):
             if isinstance(error, asyncio.CancelledError):
                 raise
 
-    def _wechat_enabled(self) -> bool:
-        if self._console_busy:
-            return False
-        from .weixin_adapter import settings_from_config
-        try:
-            current = settings_from_config(self.config)
-            return self._lookup_unchanged() and current.enabled and current == self.wechat_settings
-        except (TypeError, ValueError):
-            return False
-
-    async def _initialize_wechat_service(self, *, allow_missing: bool) -> None:
-        if self._terminated or self.wechat_service is not None:
-            return
-        from .weixin_adapter import check_runtime_contract, settings_from_config
-        try:
-            settings = settings_from_config(self.config)
-            self.wechat_settings = settings
-            if not settings.enabled:
-                return
-            check_runtime_contract()
-            provider = None
-            if settings.mode in (STREAM_MODE, ROLEPLAY_MODE):
-                provider = await self._stream_provider(allow_missing=allow_missing)
-                if provider is None:
-                    self._emit({"component": "roleplay_gateway", "code": "wechat_waiting_for_providers"})
-                    return
-            directory = StarTools.get_data_dir(PLUGIN_NAME)
-            self.wechat_service = await self._create_service(
-                settings, directory / "weixin", directory.parents[1].resolve(),
-                provider, self._wechat_enabled, "_roleplay_wechat_safety_guard",
-            )
-            self._emit({"component": "roleplay_gateway", "code": "wechat_initialized",
-                        "mode": settings.mode})
-        except Exception as error:
-            # One platform failing startup must not close the working QQ stores.
-            self._emit({"component": "roleplay_gateway", "code": "wechat_initialization_failed",
-                        "error_type": type(error).__name__})
-
-    async def _initialize_service(self, *, allow_missing: bool) -> None:
-        if self._terminated or self.service is not None:
-            return
-        existing_guard = getattr(self.context, "_roleplay_stream_safety_guard", None)
-        if existing_guard is not None:
-            # Switching to fixed receipts must not bypass unresolved old sends.
-            existing_guard.ensure_available()
-        provider = None
-        if self.settings.mode in (STREAM_MODE, ROLEPLAY_MODE):
-            provider = await self._stream_provider(allow_missing=allow_missing)
-            if provider is None:
-                self._emit({"component": "roleplay_gateway", "code": "waiting_for_providers",
-                            "mode": self.settings.mode})
-                return
-        directory = StarTools.get_data_dir(PLUGIN_NAME)
-        self.service = await self._create_service(
-            self.settings, directory, directory.parents[1].resolve(), provider,
-            self._enabled, "_roleplay_stream_safety_guard",
-        )
-        self._emit({"component": "roleplay_gateway", "code": "initialized", "mode": self.settings.mode})
-
     async def _create_service(self, settings, directory, data_root, provider, enabled, guard_attr):
         existing_guard = getattr(self.context, guard_attr, None)
         if existing_guard is not None:
@@ -407,87 +362,85 @@ class RoleplayGateway(Star):
         store = ReceiptStore(directory / "receipts.sqlite3")
         segment_store = None
         memory = None
+        members = learning = None
         lookup = None
         try:
-            if settings.mode in (STREAM_MODE, ROLEPLAY_MODE):
-                # Lazy imports preserve the existing fixed-receipt rollback path.
-                from .neutral_stream import NeutralStreamService, StreamSafetyGuard
-                from .provider_gate import FailFastOpenAI
-                from .segment_delivery import SegmentLedger
-                FailFastOpenAI(provider)  # Version/SDK/config check only; no request.
-                guard = getattr(self.context, guard_attr, None)
-                if guard is None:
-                    guard = StreamSafetyGuard()
-                    setattr(self.context, guard_attr, guard)
-                guard.ensure_available()
-                segment_store = SegmentLedger(directory / "segments.sqlite3")
-                from .model_profiles import selected, profile_models
-                check_provider = lambda value: self._check_stream_provider(
-                    value, profile_models(self.config)[selected(self.config)], selected(self.config))
-                class OfficialNeutralAdapter(FailFastOpenAI):
-                    async def consume(self, parts, on_delta, *, timeout_seconds=25.0, json_output=False):
-                        # A pooled adapter revalidates the route on every request.
-                        check_provider(self.provider)
-                        return await super().consume(parts, on_delta, timeout_seconds=timeout_seconds,
-                                                     json_output=json_output)
-                def factory():
-                    current_provider = self._profiles().resolve()
-                    check_provider(current_provider)
-                    return OfficialNeutralAdapter(current_provider)
-                if settings.mode == ROLEPLAY_MODE:
-                    from .memory_store import MemoryStore
-                    from .persona import load_persona
-                    from .roleplay_stream import RoleplayStreamService
-                    from .stream_reply import ReplyLimits
-                    persona_root = data_root / "roleplay" / "personas"
-                    persona_path = persona_root / settings.persona_filename
-                    if (not persona_path.resolve().is_relative_to(persona_root.resolve())
-                            or not persona_path.resolve().is_relative_to(data_root)):
-                        raise ConfigurationError("persona_path_outside_runtime")
-                    persona = load_persona(persona_path, persona_id=settings.persona_id,
-                                           name=settings.persona_name)
-                    if persona.revision != settings.persona_sha256:
-                        raise ConfigurationError("persona_revision_changed_reimport_required")
-                    memory = MemoryStore(directory / "memory.sqlite3")
-                    await memory.open()
-                    from .online_tools import create_lookup_service
-                    lookup = create_lookup_service(self.context, self._profiles().deepseek(), self.config.get("online_lookup", {}))
-                    lookup_options = {"lookup": lookup} if lookup is not None else {}
-                    if settings.id_kind == "wechat_native" and self.config.get("native_voice_enabled", False):
-                        lookup_options["voice_enabled"] = True
-                        lookup_options["group_voice_ai_wake"] = self.config.get("native_group_voice_ai_wake", False)
-                    # Kouri's Gemini route can exceed the short DeepSeek budget
-                    # before its first streamed byte. Keep this bounded and
-                    # profile-specific so the existing DeepSeek path is unchanged.
-                    if selected(self.config) == "kouri":
-                        lookup_options["limits"] = ReplyLimits(
-                            first_receipt_seconds=40, generation_seconds=45,
-                            total_seconds=50)
-                    service = RoleplayStreamService(
-                        settings, store, segment_store, factory, persona=persona, memory=memory,
-                        emit=self._emit, enabled=enabled, guard=guard,
-                        shared_parallel=self._shared_parallel,
-                        **lookup_options,
-                    )
-                    from dataclasses import replace
-                    from .context_budget import ContextBudget
-                    service.context_budget = replace(ContextBudget(), recent_turns=self.config.get('console_context_limit', 12))
-                    service.worldbook_source = lambda identity: (self.console_admin.features.worlds(identity)
-                        if self.console_admin is not None and self.console_admin.features is not None else [])
-                else:
-                    service = NeutralStreamService(
-                        settings, store, segment_store, factory,
-                        emit=self._emit, enabled=enabled, guard=guard,
-                        shared_parallel=self._shared_parallel,
-                    )
-                await segment_store.open()
-            else:
-                service = GateService(settings, store, emit=self._emit, enabled=enabled,
-                                      shared_parallel=self._shared_parallel)
+            from .neutral_stream import StreamSafetyGuard
+            from .provider_gate import FailFastOpenAI
+            from .segment_delivery import SegmentLedger
+            FailFastOpenAI(provider)  # Version/SDK/config check only; no request.
+            guard = getattr(self.context, guard_attr, None)
+            if guard is None:
+                guard = StreamSafetyGuard()
+                setattr(self.context, guard_attr, guard)
+            guard.ensure_available()
+            segment_store = SegmentLedger(directory / "segments.sqlite3")
+            from .model_profiles import selected, profile_models, reply_limits, memory_timeout
+            check_provider = lambda value: self._check_stream_provider(
+                value, profile_models(self.config)[selected(self.config)], selected(self.config))
+            class OfficialNeutralAdapter(FailFastOpenAI):
+                async def consume(self, parts, on_delta, *, timeout_seconds=25.0, json_output=False):
+                    # A pooled adapter revalidates the route on every request.
+                    check_provider(self.provider)
+                    return await super().consume(parts, on_delta, timeout_seconds=timeout_seconds,
+                                                 json_output=json_output)
+            def factory():
+                current_provider = self._profiles().resolve()
+                check_provider(current_provider)
+                return OfficialNeutralAdapter(current_provider)
+            from .memory_store import MemoryStore
+            from .persona import load_persona
+            from .roleplay_stream import RoleplayStreamService
+            persona_root = data_root / "roleplay" / "personas"
+            persona_path = persona_root / settings.persona_filename
+            if (not persona_path.resolve().is_relative_to(persona_root.resolve())
+                    or not persona_path.resolve().is_relative_to(data_root)):
+                raise ConfigurationError("persona_path_outside_runtime")
+            persona = load_persona(persona_path, persona_id=settings.persona_id,
+                                   name=settings.persona_name)
+            if persona.revision != settings.persona_sha256:
+                raise ConfigurationError("persona_revision_changed_reimport_required")
+            memory = MemoryStore(directory / "memory.sqlite3")
+            await memory.open()
+            await self._ensure_permitted_namespaces(memory, settings)
+            from .member_memory import MemberMemoryStore
+            from .memory_learning import MemoryLearning
+            from .message_aggregation import AggregationSettings
+            from .vision import VisionAdapter, VisionSettings
+            members = MemberMemoryStore(memory)
+            await members.open()
+            learning = MemoryLearning(members, factory, timeout=memory_timeout(self.config))
+            lookup = self._make_lookup()
+            lookup_options = {"lookup": lookup} if lookup is not None else {}
+            if self.config.get("native_voice_enabled", False):
+                lookup_options["voice_enabled"] = True
+                lookup_options["group_voice_ai_wake"] = self.config.get("native_group_voice_ai_wake", False)
+            lookup_options['limits'] = reply_limits(self.config)
+            service = RoleplayStreamService(
+                settings, store, segment_store, factory, persona=persona, memory=memory,
+                aggregation=AggregationSettings.from_mapping(self.config.get('message_aggregation', {})),
+                member_memory=members, memory_learning=learning,
+                vision=VisionAdapter(self._profiles().vision_provider,
+                                     VisionSettings(**self.config.get('vision', {}))),
+                emit=self._emit, enabled=enabled, guard=guard,
+                shared_parallel=self._shared_parallel,
+                **lookup_options,
+            )
+            from dataclasses import replace
+            from .context_budget import ContextBudget
+            service.context_budget = replace(ContextBudget(), recent_turns=self.config.get('console_context_limit', 12))
+            service.worldbook_source = lambda namespace: (self.console_admin.features.worlds(namespace.persona_id,
+                {'channel': 'native', 'kind': namespace.kind, 'peerId': namespace.peer_id})
+                if self.console_admin is not None and self.console_admin.features is not None else [])
+            await segment_store.open()
             await store.open()
             return service
         except BaseException:
             try:
+                if learning is not None:
+                    await learning.close()
+                if members is not None:
+                    await members.close()
                 if lookup is not None:
                     await lookup.close()
             finally:
@@ -497,85 +450,6 @@ class RoleplayGateway(Star):
                 if memory is not None:
                     await memory.close()
             raise
-
-    # The inner decorator creates handler metadata and therefore sets priority.
-    @filter.platform_adapter_type(filter.PlatformAdapterType.AIOCQHTTP)
-    @filter.event_message_type(filter.EventMessageType.ALL, priority=10000)
-    async def on_message(self, event: AstrMessageEvent) -> None:
-        """Own the configured OneBot instance; return promptly after admission."""
-        if (str(event.get_platform_id()) != self.settings.platform_id
-                or str(event.get_self_id()) != self.settings.bot_self_id):
-            return
-        # Even disabled/denied input on this instance cannot fall through to
-        # native LLM or a later command handler. Other instances are untouched.
-        event.stop_event()
-        if self.service is None:
-            return
-        try:
-            envelope = snapshot_event(event)
-        except (ValueError, TypeError, AttributeError):
-            self._emit({"component": "roleplay_gateway", "code": "invalid_onebot_event"})
-            return
-
-        if self.settings.mode != ROLEPLAY_MODE and is_memory_command(envelope.text):
-            self._emit({"component": "roleplay_gateway", "code": "memory_command_requires_roleplay"})
-            return
-
-        bot = event.bot
-
-        async def send(item: Envelope, text: str):
-            params = {
-                "self_id": int(item.bot_self_id),
-                "message": [{"type": "text", "data": {"text": format_qq_bubble(text)}}],
-            }
-            if item.kind == "group":
-                action = "send_group_msg"
-                params["group_id"] = int(item.group_id)
-            else:
-                action = "send_private_msg"
-                params["user_id"] = int(item.sender_id)
-            try:
-                # aiocqhttp returns result.data; event.send() discards that result.
-                return await bot.call_action(action, **params)
-            except ActionFailed:
-                raise DefiniteSendFailure() from None
-
-        try:
-            await self.service.accept(envelope, send)
-        except Exception as error:
-            self._emit({"component": "roleplay_gateway", "code": "admission_error",
-                        "error_type": type(error).__name__})
-
-    @filter.event_message_type(filter.EventMessageType.ALL, priority=10000)
-    async def on_wechat_message(self, event: AstrMessageEvent) -> None:
-        """The native weixin_oc type has no PlatformAdapterType enum in 4.29.1."""
-        platform_id = (self.wechat_settings.platform_id if self.wechat_settings is not None
-                       else self.config.get("wechat_platform_id", "wechat-sakura"))
-        if (event.get_platform_name() != "weixin_oc"
-                or event.get_platform_id() != platform_id):
-            return
-        # Own disabled/unbound/invalid messages too: native LLM must not take over.
-        event.stop_event()
-        if self.wechat_service is None or not self._wechat_enabled():
-            return
-        from .weixin_adapter import send_weixin_text, snapshot_weixin_event
-        try:
-            envelope = snapshot_weixin_event(event, platform_id=platform_id)
-        except (ValueError, TypeError, AttributeError, ImportError):
-            self._emit({"component": "roleplay_gateway", "code": "invalid_wechat_event"})
-            return
-        if self.wechat_settings.mode != ROLEPLAY_MODE and is_memory_command(envelope.text):
-            self._emit({"component": "roleplay_gateway", "code": "memory_command_requires_roleplay"})
-            return
-
-        async def send(item: Envelope, text: str):
-            return await send_weixin_text(event.platform, item, text)
-
-        try:
-            await self.wechat_service.accept(envelope, send)
-        except Exception as error:
-            self._emit({"component": "roleplay_gateway", "code": "wechat_admission_error",
-                        "error_type": type(error).__name__})
 
     async def terminate(self) -> None:
         if self.console_admin is not None:
@@ -592,22 +466,12 @@ class RoleplayGateway(Star):
                 self._write_runtime_status("terminated")
 
     async def _terminate_services(self) -> None:
-        # Always settle all owners even when one close raises.
+        # Stop new bridge work before closing the service; settle both on error.
         try:
-            if self.service is not None:
-                await self.service.close()
-                self.service = None
+            if self.native_server is not None:
+                await self.native_server.close()
+                self.native_server = None
         finally:
-            try:
-                if self.wechat_service is not None:
-                    await self.wechat_service.close()
-                    self.wechat_service = None
-            finally:
-                try:
-                    if self.native_server is not None:
-                        await self.native_server.close()
-                        self.native_server = None
-                finally:
-                    if self.native_service is not None:
-                        await self.native_service.close()
-                        self.native_service = None
+            if self.native_service is not None:
+                await self.native_service.close()
+                self.native_service = None

@@ -25,7 +25,7 @@ from plugins.astrbot_plugin_roleplay_gateway.native_settings import settings_fro
 from scripts.configure_gateway import (
     ConfigurationError, atomic_replace, checked_path, read_optional, verify_read_only_guards,
 )
-from scripts.wechat_native_bridge_core import BridgeError, BridgeSettings
+from scripts.wechat.native.bridge_core import BridgeError, BridgeSettings
 
 PLATFORM = "wechat-native-sakura"
 URL = "ws://127.0.0.1:6198/wechat-native/ws"
@@ -86,7 +86,7 @@ def make_plan(root: Path = ROOT) -> dict:
     probe_before = probe_path.read_bytes()
     probe = _json_object(probe_before, "invalid_probe_config")
     if (probe.get("native_trial_authorized") is not True
-            or probe.get("target_group_label") != "test"):
+            or not probe.get("target_group_label")):
         raise ConfigurationError("probe_authorization_required")
     account, room, commit = (probe.get(key) for key in ("expected_self", "allowed_room", "upstream_commit"))
     if native_person_id(account) is None or native_group_id(room) is None:
@@ -98,12 +98,12 @@ def make_plan(root: Path = ROOT) -> dict:
     host_before = read_optional(host_path)
     host = _json_object(host_before, "invalid_bridge_config") if host_before is not None else {}
     # Preserve an already verified speech deployment when refreshing base settings.
-    from scripts.wechat_native_bridge_core import VOICE_COMMIT
-    if host.get("upstream_commit") == VOICE_COMMIT:
+    from scripts.wechat.native.bridge_core import VOICE_COMMITS
+    if host.get("upstream_commit") in VOICE_COMMITS:
         bound = BridgeSettings.parse(host)
         if bound.expected_self != account or bound.allowed_room != room:
             raise ConfigurationError("voice_binding_changed")
-        commit = VOICE_COMMIT
+        commit = bound.upstream_commit
     plugin_token = _token(plugin.get("native_bridge_token", ""))
     host_token = _token(host.get("token", ""))
     if plugin_token and host_token and not secrets.compare_digest(plugin_token, host_token):
@@ -113,19 +113,19 @@ def make_plan(root: Path = ROOT) -> dict:
     admins = _string_list(plugin.get("native_admin_ids", []), "native_admin_ids")
     if any(native_person_id(item) is None for item in admins):
         raise ConfigurationError("invalid_native_admin_ids")
-    names = _string_list(plugin.get("native_wake_names", plugin.get("wake_names", ["三叶", "佐仓三叶"])),
-                         "native_wake_names")
-    patterns = _string_list(plugin.get("native_wake_regex", plugin.get("wake_regex", [])),
-                            "native_wake_regex", maximum=512)
+    private_ids = _string_list(plugin.get("native_allowed_private_ids", []), "native_allowed_private_ids")
     desired_plugin = {**plugin,
         "native_enabled": True, "native_platform_id": PLATFORM,
         "native_self_id": account, "native_allowed_group_ids": [room],
-        "native_admin_ids": admins, "native_wake_names": names,
-        "native_wake_regex": patterns, "native_reply_probability": 1.0,
+        "native_allowed_private_ids": private_ids, "native_group_voice_ai_wake": False,
+        "native_admin_ids": admins,
+        "native_reply_probability": 1.0,
         "native_bridge_token": token,
     }
     desired_host = {**host, "enabled": True, "platform_id": PLATFORM,
-                    "expected_self": account, "allowed_room": room, "token": token,
+                    "image_enabled": plugin.get('vision', {}).get('enabled', False),
+                    "expected_self": account, "allowed_room": room, "allowed_rooms": [room],
+                    "private_peer": private_ids[0] if private_ids else None, "private_peers": private_ids, "token": token,
                     "url": URL, "upstream_commit": commit}
     # Preview must enforce the exact same contract as both production readers.
     # A syntactically valid plan is insufficient if either service would refuse it.
@@ -142,8 +142,8 @@ def make_plan(root: Path = ROOT) -> dict:
         "read_only_guards": {probe_path: probe_before},
         "files": [(plugin_path, plugin_before, _encoded(plugin_before, plugin, desired_plugin)),
                   (host_path, host_before, _encoded(host_before, host, desired_host))],
-        "summary": {"group_count": 1, "admin_count": len(admins), "wake_name_count": len(names),
-                    "wake_regex_count": len(patterns), "reply_probability": 1.0,
+        "summary": {"group_count": 1, "admin_count": len(admins),
+                    "reply_probability": 1.0,
                     "token_reused": token_reused, "service_stop_required": True},
     }
 

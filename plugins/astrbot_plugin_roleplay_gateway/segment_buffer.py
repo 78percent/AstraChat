@@ -18,7 +18,7 @@ Text and layout inside non-blank segments are returned verbatim. The only
 discarded input is isolated whitespace remaining at finish (or a wholly blank
 stream): it cannot be sent alone or appended to a segment already returned.
 No semantic completeness, speaker attribution, 1.5-second sending interval or
-QQ/model performance claim follows from these pure buffer operations.
+platform or model performance claim follows from these pure buffer operations.
 """
 
 from __future__ import annotations

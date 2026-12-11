@@ -21,7 +21,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.wechat_desktop_probe_core import ObservedMessage, ProbeState
+from scripts.wechat.desktop.probe_core import ObservedMessage, ProbeState
 
 VERSION = "41.1.7"
 CLIENT_MAX = (4, 1, 8, 107)

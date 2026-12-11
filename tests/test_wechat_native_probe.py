@@ -19,7 +19,7 @@ from scripts import wechat_native_probe as runner
 
 NONCE = "abcd1234abcd1234"
 SELF = "wxid_synthetic_bot"
-ROOM = "123456789@chatroom"
+ROOM = "1000000@chatroom"
 
 
 def config_value(**changes):
@@ -32,7 +32,7 @@ def config_value(**changes):
 
 def command_message(native_id=9007199254740999):
     return SimpleNamespace(type=1, sender=ROOM.encode(), receiver=SELF.encode(),
-                           text=("wxid_synthetic_member:\n三叶 原生测试 " + NONCE).encode(),
+                           text=("wxid_synthetic_member:\n小鲸鱼 原生测试 " + NONCE).encode(),
                            native_message_id=native_id, sequence=1)
 
 

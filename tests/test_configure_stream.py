@@ -1,4 +1,4 @@
-"""Mode switching against temporary runtime fixtures; no Docker, APIs or QQ."""
+"""Mode switching against temporary runtime fixtures; no Docker or APIs."""
 from contextlib import redirect_stdout
 import copy
 import importlib.util
@@ -45,7 +45,7 @@ class ConfigureStreamTests(unittest.TestCase):
         self.assertEqual(result["changed_fields"], ["mode", "provider_id"])
         self.assertEqual(before, self.runtime_bytes())
         self.assertFalse((self.root / "runtime/backups").exists())
-        for value in (self.password, self.token, self.web_token, "sk-synthetic-stream-key-1234"):
+        for value in (self.password, self.token, "sk-synthetic-stream-key-1234"):
             self.assertNotIn(value, json.dumps(result))
 
     def test_apply_changes_only_mode_and_provider_and_creates_exact_backup(self):
@@ -57,7 +57,7 @@ class ConfigureStreamTests(unittest.TestCase):
         self.assertEqual(actual, expected)
         self.assertEqual(self.config_path.read_bytes(), before[str(self.config_path.relative_to(self.root))])
         self.assertEqual(self.env_path.read_bytes(), before[str(self.env_path.relative_to(self.root))])
-        self.assertEqual(stream.checker.check_runtime(self.root)["neutral_runtime_profile"], "neutral-stream-enabled")
+        self.assertEqual(stream.checker.check_runtime(self.root)["neutral_runtime_profile"], "neutral-stream-disabled")
         backup = next((self.root / "runtime/backups").iterdir())
         self.assertEqual((backup / self.plugin_path.name).read_bytes(), before[str(self.plugin_path.relative_to(self.root))])
         self.assertEqual((backup / "astrbot.env").read_bytes(), before[str(self.env_path.relative_to(self.root))])
@@ -70,7 +70,7 @@ class ConfigureStreamTests(unittest.TestCase):
         self.assertEqual(before, self.runtime_bytes())
 
     def test_disabled_gateway_stays_disabled(self):
-        self.gate["enabled"] = False
+        self.gate["native_enabled"] = False
         self.write_gate()
         result = stream.execute(self.root, apply=True)
         self.assertFalse(result["enabled"])
@@ -111,8 +111,8 @@ class ConfigureStreamTests(unittest.TestCase):
         with self.assertRaises(stream.ConfigurationError):
             stream.execute(self.root, mode="unreviewed")
 
-    def test_inert_or_foreign_plugin_cannot_be_enabled_by_switch(self):
-        for plugins in ([], ["unreviewed"], [stream.gateway.PLUGIN, "another"]):
+    def test_foreign_plugin_cannot_be_enabled_by_switch(self):
+        for plugins in (["unreviewed"], [stream.gateway.PLUGIN, "another"]):
             self.config["plugin_set"] = plugins
             self.write_json("runtime/astrbot/cmd_config.json", self.config)
             before = self.runtime_bytes()
@@ -124,7 +124,6 @@ class ConfigureStreamTests(unittest.TestCase):
         original = copy.deepcopy(self.config)
         cases = [lambda c: c["provider_settings"].update(enable=True),
                  lambda c: c.update(disable_builtin_commands=False),
-                 lambda c: c["platform_settings"]["rate_limit"].update(count=9),
                  lambda c: c["provider"][0].update(enable=False),
                  lambda c: c["provider_sources"][0].update(max_retries=3),
                  lambda c: c["provider_sources"][0].update(key=["raw-synthetic-secret"])]

@@ -5,13 +5,22 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import sys
 from urllib.parse import urlsplit
 
-from console_data_bridge import BridgeError, fetch_live, manage_live
-from console_launcher_control import LauncherControl
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from scripts.console_data_bridge import BridgeError
+from scripts.console.launcher_control import LauncherControl
+from scripts.console.offline import OfflineConsole
+from scripts.console.native_accounts import NativeAccountsController
+from scripts.console.contacts import ContactsController
 
-DIST = Path(__file__).resolve().parents[1] / "console-ui" / "dist"
+DIST = ROOT / "console-ui" / "dist"
 LAUNCHER = LauncherControl()
+OFFLINE = OfflineConsole()
+NATIVE = NativeAccountsController()
+CONTACTS = ContactsController(NATIVE, OFFLINE, LAUNCHER)
 
 
 class PreviewHandler(SimpleHTTPRequestHandler):
@@ -38,16 +47,22 @@ class PreviewHandler(SimpleHTTPRequestHandler):
             self._json(403, {'error': 'local_origin_required'})
             return
         if url.path == "/__preview_health":
-            self._json(200, {'app': 'mitsuha-console', 'version': 3, 'readOnly': False})
+            self._json(200, {'app': 'mitsuha-console', 'version': 4, 'readOnly': False, 'projectRoot': str(ROOT)})
             return
         if is_api:
             try:
-                if url.path == '/api/launcher' and not url.query:
+                if url.path == '/api/console/contacts':
+                    self._json(200, CONTACTS.get(url.query))
+                elif url.path.startswith('/api/native/'):
+                    self._json(200, NATIVE.get(url.path, url.query))
+                elif url.path == '/api/launcher' and not url.query:
                     self._json(200, LAUNCHER.status())
                 elif url.path == '/api/control/status' and not url.query:
-                    self._json(200, manage_live({'op': 'status'}))
+                    self._json(200, OFFLINE.manage({'op': 'status'}))
+                elif url.path == '/api/offline' and not url.query:
+                    self._json(200, OFFLINE.status())
                 else:
-                    self._json(200, fetch_live(url.path, url.query))
+                    self._json(200, OFFLINE.fetch(url.path, url.query))
             except BridgeError as exc:
                 self._json(exc.status, {'error': exc.code})
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
@@ -69,8 +84,15 @@ class PreviewHandler(SimpleHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length))
             if not isinstance(payload, dict):
                 raise ValueError('invalid_request')
-            if self.path == '/api/control':
-                value = manage_live(payload)
+            payload.pop('offlineReplay', None)
+            if self.path == '/api/console/contacts':
+                value = CONTACTS.post(payload)
+            elif self.path.startswith('/api/native/'):
+                value = NATIVE.post(self.path, payload)
+            elif self.path == '/api/control':
+                value = OFFLINE.manage(payload)
+            elif self.path == '/api/offline':
+                value = OFFLINE.recover(payload)
             elif self.path == '/api/launcher':
                 value = LAUNCHER.command(payload)
             else:
@@ -107,4 +129,6 @@ if __name__ == "__main__":
         raise SystemExit("Build console-ui first: npm run build")
     handler = partial(PreviewHandler, directory=str(DIST))
     with ThreadingHTTPServer(("127.0.0.1", 5178), handler) as server:
+        OFFLINE.start()
+        NATIVE.start()
         server.serve_forever()

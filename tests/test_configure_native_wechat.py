@@ -16,6 +16,18 @@ from scripts.wechat_native_bridge_core import COMMIT as UPSTREAM_COMMIT
 
 
 class ConfigureNativeWechatTests(unittest.TestCase):
+    def test_refresh_preserves_42012_commit_and_private_binding(self):
+        from scripts.wechat_native_bridge_core import WECHAT42012_COMMIT
+        configure.execute(self.root, apply=True)
+        host = self.read(self.host_path)
+        host.update(upstream_commit=WECHAT42012_COMMIT, private_peer='wxid_peer')
+        self.write_json(self.host_path, host)
+        configure.execute(self.root, apply=True)
+        updated = self.read(self.host_path)
+        self.assertEqual(updated['upstream_commit'], WECHAT42012_COMMIT)
+        self.assertEqual(updated['private_peer'], 'wxid_peer')
+        self.assertEqual(updated['expected_self'], self.probe['expected_self'])
+
     def setUp(self):
         base = ROOT / "work/test-configure-native-wechat"
         base.mkdir(parents=True, exist_ok=True)
@@ -37,7 +49,7 @@ class ConfigureNativeWechatTests(unittest.TestCase):
                        "mode": "roleplay_stream", "provider_id": "deepseek-flash-official",
                        "persona_id": "neutral-guide", "persona_name": "中性向导",
                        "persona_filename": "never-read-this-card.txt", "persona_sha256": "b" * 64,
-                       "wake_names": ["三叶", "合成别名"], "wake_regex": ["^合成唤醒"],
+                       "wake_names": ["小鲸鱼", "合成别名"], "wake_regex": ["^合成唤醒"],
                        "unrelated": {"retained": [1, 2, 3]}}
         self.write_fixtures()
 
@@ -83,6 +95,7 @@ class ConfigureNativeWechatTests(unittest.TestCase):
         self.assertEqual(plugin["native_reply_probability"], 1.0)
         self.assertRegex(plugin["native_bridge_token"], r"^[a-f0-9]{64}$")
         self.assertEqual(host, {"enabled": True, "platform_id": configure.PLATFORM,
+                               "image_enabled": False,
                                "expected_self": self.probe["expected_self"],
                                "allowed_room": self.probe["allowed_room"], "url": configure.URL,
                                "upstream_commit": self.probe["upstream_commit"],
@@ -125,7 +138,7 @@ class ConfigureNativeWechatTests(unittest.TestCase):
         self.plugin.pop("wake_regex")
         self.write_fixtures()
         desired = json.loads(configure.make_plan(self.root)["files"][0][2])
-        self.assertEqual(desired["native_wake_names"], ["三叶", "佐仓三叶"])
+        self.assertEqual(desired["native_wake_names"], ["小鲸鱼", "佐仓小鲸鱼"])
         self.assertEqual(desired["native_wake_regex"], [])
         self.plugin.update(wake_names=[], wake_regex=[])
         self.write_fixtures()
@@ -205,7 +218,7 @@ class ConfigureNativeWechatTests(unittest.TestCase):
         baseline = copy.deepcopy(self.plugin)
         for mutation in ({"native_admin_ids": ["gh_public"]}, {"native_admin_ids": ["wxid_admin "]},
                          {"native_admin_ids": ["wxid_admin", "wxid_admin"]},
-                         {"wake_names": "三叶"}, {"wake_names": [None]},
+                         {"wake_names": "小鲸鱼"}, {"wake_names": [None]},
                          {"wake_regex": ["x" * 513]}):
             self.plugin = {**baseline, **mutation}
             self.write_fixtures()

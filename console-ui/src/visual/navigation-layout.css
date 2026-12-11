@@ -1,0 +1,52 @@
+:root{font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif}
+.brand-name{font-family:inherit;font-size:22px;font-weight:400;letter-spacing:0}
+.nav-item,.nav-item.active{font-weight:400}
+.sidebar{overflow:visible;z-index:30}
+.sidebar-heading{flex-shrink:0}
+#navigation{min-height:0;overflow-y:auto;align-content:start}
+.sidebar-bottom{flex-shrink:0;padding-top:18px;border-top:1px solid var(--line);margin-top:auto}
+.sidebar-bottom .account-trigger{width:100%;padding:5px 2px;gap:9px;text-align:left;min-width:0}
+.sidebar-bottom #current-account{font-size:11px;flex:1;min-width:0}
+.sidebar-bottom .account-trigger>svg:last-child{transform:rotate(180deg);flex-shrink:0}
+.sidebar-bottom .account-trigger .wechat-avatar{width:33px;height:33px;border-radius:10px}
+.sidebar-bottom .account-dropdown{top:auto;bottom:calc(100% + 12px);left:0;right:auto;max-width:calc(100vw - 40px);max-height:calc(100dvh - 105px);overflow:visible}
+.sidebar-bottom .wechat-account-list{max-height:min(340px,calc(100dvh - 260px))}
+.sidebar-bottom .account-info-card{left:calc(100% + 12px);right:auto;top:auto;bottom:0}
+.sidebar-collapsed .account-trigger{justify-content:center}
+.sidebar-collapsed .account-trigger #current-account,.sidebar-collapsed .account-trigger>svg:last-child{display:none}
+.topbar{height:76px;padding:0 40px;gap:22px;justify-content:space-between;border-bottom:1px solid var(--line);background:var(--bg)}
+.topbar.home-bar{border-bottom:0;height:82px}
+.page-bar-navigation{display:flex;align-items:stretch;min-width:0;flex:1;height:100%;overflow-x:auto;scrollbar-width:thin}
+.topbar .tabs,.topbar .subnav{display:flex;flex-direction:row;align-items:stretch;gap:28px;border:0;margin:0;padding:0;height:100%;white-space:nowrap}
+.topbar .tabs button,.topbar .subnav button{position:relative;display:flex;align-items:center;padding:0 1px;background:none;border:0;border-radius:0;color:var(--muted);font-size:14px;line-height:1.5;font-weight:400;flex-shrink:0}
+.topbar .tabs button.active,.topbar .subnav button.active{color:var(--ink);font-weight:500;background:none}
+.topbar .tabs button:after,.topbar .subnav button:after{content:"";position:absolute;height:2px;left:0;right:0;bottom:0;border-radius:2px;background:var(--accent);transform:scaleX(0);transition:transform 180ms ease}
+.topbar .tabs button.active:after,.topbar .subnav button.active:after{transform:scaleX(1)}
+.topbar .tabs button:hover,.topbar .subnav button:hover{color:var(--ink)}
+/* Top tabs stay on the page surface, including the legacy dark active rule. */
+body .topbar :is(.tabs,.subnav) button:is(.active,:hover,:focus){background:transparent}
+body .topbar :is(.tabs,.subnav) button:focus-visible{outline:none}
+.topbar :is(.tabs,.subnav) button:focus-visible:before{content:"";position:absolute;left:-8px;right:-8px;top:50%;height:34px;transform:translateY(-50%);border:2px solid var(--accent);border-radius:7px;pointer-events:none}
+.page-bar-label{display:flex;align-items:center;font-size:14px;font-weight:400;color:var(--ink);white-space:nowrap}
+.page-bar-actions{display:flex;gap:8px;align-items:center;flex-shrink:0}
+.page-bar-actions:empty{display:none}
+.page-bar-actions .button{font-size:12px;min-height:36px}
+.page{padding-top:30px;width:100%}
+.management-page{margin-top:0}
+.contacts-directory .directory-list{padding-top:22px}
+.directory-detail h2{font-size:19px;font-weight:500;letter-spacing:0}
+.directory-name strong{font-weight:500}
+.settings-layout{display:block}
+.settings-panel{max-width:100%;padding:30px 32px}
+.settings-panel .fields{gap:3px 28px}
+.settings-panel .field{gap:10px;margin-bottom:24px}
+.settings-panel .field label{font-size:13px;color:var(--muted);font-weight:400}
+.settings-panel .setting-row{font-size:13px;padding:20px 0}
+.page h2{font-size:18px;font-weight:500;letter-spacing:0}
+.page h3{font-size:14px;font-weight:500;letter-spacing:0}
+.page .link-button:hover{text-decoration:none;color:var(--ink)}
+@media(max-width:1120px){.brand-name{font-size:21px}.topbar{padding:0 26px;gap:14px}.topbar .tabs,.topbar .subnav{gap:22px}}
+@media(max-width:900px){.sidebar-bottom .account-info-card{left:0;right:auto;top:auto;bottom:calc(100% + 10px);width:100%;max-height:calc(100dvh - 340px);overflow:auto}.topbar .subnav{gap:20px}.topbar .subnav button{font-size:13px}}
+@media(max-width:760px){.topbar{padding:0 18px;height:65px;gap:12px}.topbar.home-bar{height:65px}.topbar .tabs,.topbar .subnav{gap:20px}.page{padding-top:24px}.settings-panel{padding:24px 20px}.page-bar-actions .button{padding:8px 10px;font-size:11px}.sidebar-bottom .account-dropdown{max-width:calc(100vw - 28px)}}
+@media(max-width:480px){.page-bar-actions{gap:5px}.page-bar-actions .button svg{width:14px;height:14px}.topbar .tabs button{font-size:13px}.sidebar-bottom .account-dropdown{width:min(370px,calc(100vw - 28px))}}
+@media(prefers-reduced-motion:reduce){.topbar .tabs button:after,.topbar .subnav button:after{transition:none}}

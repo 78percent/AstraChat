@@ -88,14 +88,14 @@ class AddresseeServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await self.memory.snapshot(self.service.namespace(voice()))).turns)
         self.assertFalse(self.service._queued_epochs)
         self.backend.streams.append(fixture.reply_stream())
-        self.assertEqual(await self.deliver(voice("5", text="三叶请用语音回答")), "ACCEPTED")
+        self.assertEqual(await self.deliver(voice("5", text="小鲸鱼请用语音回答")), "ACCEPTED")
         self.assertEqual(len(self.backend.calls), 5)
         self.assertEqual(self.pacing_count(), 1)
 
     async def test_explicit_name_mention_regex_and_private_bypass_addressee(self):
         from plugins.astrbot_plugin_roleplay_gateway.gate import WakeMatcher
-        self.service.matcher = WakeMatcher(("三叶",), (r"^测试唤醒",), lambda _: None)
-        for item in [voice("1", text="三叶请用文字回答"),
+        self.service.matcher = WakeMatcher(("小鲸鱼",), (r"^测试唤醒",), lambda _: None)
+        for item in [voice("1", text="小鲸鱼请用文字回答"),
                      voice("2", text="请用文字回答", mentions=("wxid_bot",)),
                      voice("3", text="测试唤醒：请用文字回答"),
                      voice("4", kind="private", group_id=None, text="请用文字回答")]:
@@ -115,7 +115,7 @@ class AddresseeServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_configured_display_mention_wakes_text_and_prepares_voice_once(self):
         from plugins.astrbot_plugin_roleplay_gateway.gate import WakeMatcher
-        self.service.matcher = WakeMatcher(('三叶',), (r'^\s*@78percent(?:\s|[，,:：]|$)',), lambda _: None)
+        self.service.matcher = WakeMatcher(('小鲸鱼',), (r'^\s*@78percent(?:\s|[，,:：]|$)',), lambda _: None)
         self.backend.streams.append(fixture.reply_stream('早上好，今天吃什么'))
         incoming = voice(text='@78percent\u2005测试一下语音功能，用indextts的示例声线说“早上好，今天吃什么”',
                          input_modality='text')
@@ -136,7 +136,7 @@ class AddresseeServiceTests(unittest.IsolatedAsyncioTestCase):
         policy = fast_policy(cooldown_seconds=15, window_seconds=60, max_rounds=1)
         self.service.settings = replace(self.settings, reply_pacing=policy)
         self.backend.streams.append(fixture.reply_stream())
-        self.assertEqual(await self.deliver(voice("2", text="三叶请用文字回答")), "ACCEPTED")
+        self.assertEqual(await self.deliver(voice("2", text="小鲸鱼请用文字回答")), "ACCEPTED")
         self.assertEqual(await self.deliver(voice("3")), "SKIPPED")
         self.service.settings = replace(self.settings, reply_pacing=replace(policy, cooldown_seconds=0))
         self.assertEqual(await self.deliver(voice("4")), "SKIPPED")
@@ -232,7 +232,7 @@ class AddresseeIntentTests(unittest.IsolatedAsyncioTestCase):
                 await delta('{"addressed":true,"mode":"voice"}')
                 return SimpleNamespace(final_seen=True)
         selector = VoiceIntent(Adapter, timeout=.02)
-        result = await selector.addressed(voice(), bot_name="三叶")
+        result = await selector.addressed(voice(), bot_name="小鲸鱼")
         self.assertEqual(result, (False, None, "timeout", None))
         release.set()
         await asyncio.sleep(.01)
@@ -247,6 +247,6 @@ class AddresseeIntentTests(unittest.IsolatedAsyncioTestCase):
                 await delta('{"addressed":true,"mode":"voice"}')
                 return SimpleNamespace(final_seen=True)
         selector = VoiceIntent(Adapter)
-        result = await selector.addressed(voice(text="不要语音，请用文字回复"), bot_name="三叶")
+        result = await selector.addressed(voice(text="不要语音，请用文字回复"), bot_name="小鲸鱼")
         self.assertEqual(result, (True, "text", "model", "explicit"))
         await selector.close()

@@ -246,17 +246,12 @@ def normal_desktop_exit(docker, timeout=90):
 
 
 def stop_project_containers(docker):
-    definitions = [([], ["astrbot", "napcat"], "astrbot-roleplay")]
-    if (ROOT / "compose.snowluma.yaml").is_file():
-        definitions.append((["-f", "compose.snowluma.yaml"], ["snowluma"], "astrbot-roleplay-snowluma"))
-    for prefix, services, project in definitions:
-        result = startup.command([docker, "compose", *prefix, "stop", "--timeout", "20", *services], timeout=55)
-        if result.returncode:
-            raise SessionError("project_container_stop_failed")
-        running = startup.command([docker, "ps", "--filter", "label=com.docker.compose.project=" + project,
-                                   "--format", "{{.Names}}"], timeout=12)
-        if running.returncode or running.stdout.strip():
-            raise SessionError("project_container_stop_unconfirmed")
+    result = startup.command([docker, "compose", "stop", "--timeout", "20", "astrbot"], timeout=55)
+    if result.returncode:
+        raise SessionError("project_container_stop_failed")
+    running = startup.command([docker, "compose", "ps", "--status", "running", "--quiet", "astrbot"], timeout=12)
+    if running.returncode or running.stdout.strip():
+        raise SessionError("project_container_stop_unconfirmed")
 
 
 def shutdown_services(docker=None):
@@ -315,7 +310,7 @@ def notify_stop_failed():
     user32.MessageBoxW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.UINT]
     user32.MessageBoxW.restype = ctypes.c_int
     user32.MessageBoxW(None, "机器人服务尚未确认完全停止，已保留未完成的服务。\n请重新打开启动脚本查看状态。",
-                      "三叶微信停止未完成", 0x10)
+                      "小鲸鱼微信停止未完成", 0x10)
 
 
 def error_code(error, fallback):
@@ -425,6 +420,7 @@ def run_session(owner_pid, session_id, *, owner_factory=None, stop_only=False):
                     watch_session(session_id, cancelled)
             except Exception as error:
                 startup_error = error_code(error, "unexpected_startup_error")
+                startup.SESSION_FIELDS['startup_error'] = startup_error
             finally:
                 # No stop runs until start() and all its mutating calls return.
                 startup.CANCEL_EVENT = None
@@ -468,7 +464,7 @@ def run_session(owner_pid, session_id, *, owner_factory=None, stop_only=False):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="三叶微信桌面窗口的后台生命周期管理")
+    parser = argparse.ArgumentParser(description="小鲸鱼微信桌面窗口的后台生命周期管理")
     parser.add_argument("--owner-pid", type=int, required=True)
     parser.add_argument("--session-id", required=True)
     parser.add_argument("--stop-only", action="store_true", help="仅重试正常关闭所有服务")

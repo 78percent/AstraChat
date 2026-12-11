@@ -342,7 +342,7 @@ class WorkerContractTests(unittest.TestCase):
                 self.reads += 1
                 if self.reads == 1:
                     return [raw_message(content="old private body")]
-                messages = [raw_message(ui_id="command", content="三叶 桌面测试 abcd1234")]
+                messages = [raw_message(ui_id="command", content="小鲸鱼 桌面测试 abcd1234")]
                 if self.sent and not send_failure:
                     messages.append(raw_message(ui_id="reply", attr="self",
                                                 content="桌面连通验证：已收到本次唤醒。[abcd1234]"))

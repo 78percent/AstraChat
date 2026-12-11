@@ -36,6 +36,17 @@ def selected(config):
     return profile_name(config.get('console_profile', 'deepseek'))
 
 
+def reply_limits(config):
+    from .stream_reply import ReplyLimits
+    if selected(config) == 'kouri':
+        return ReplyLimits(first_receipt_seconds=120, generation_seconds=150, total_seconds=180)
+    return ReplyLimits()
+
+
+def memory_timeout(config):
+    return 120 if selected(config) == 'kouri' else 25
+
+
 def profile_models(config):
     raw = config.get('console_profiles', {})
     if not isinstance(raw, dict):
@@ -163,6 +174,10 @@ class ModelProfiles:
                 provider.set_model(model)
         check_provider(provider, profile, model)
         return provider
+
+    def vision_provider(self, model):
+        """Closing vision must not close the active chat client's connection."""
+        return new_provider(self._candidate_config('kouri', model_id('kouri', model)))
 
     async def save_key(self, payload):
         current = read_credentials(self.data)

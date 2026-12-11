@@ -18,7 +18,8 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.wechat_native_probe_core import NativeProbe
+from scripts.wechat.native.files import atomic_json
+from scripts.wechat.native.probe_core import NativeProbe
 from scripts.wechat_native_transport import NativeTransport, TransportError
 
 UPSTREAM = ROOT / "work/helper-native-upstream"
@@ -46,24 +47,6 @@ def load_config(path=CONFIG):
         raise RunnerError("invalid_room_binding")
     return value
 
-
-def atomic_json(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    with temporary.open("w", encoding="utf-8") as stream:
-        json.dump(value, stream, ensure_ascii=False, indent=2)
-        stream.flush()
-        os.fsync(stream.fileno())
-    # Windows readers and scanners can briefly deny replacement of an open
-    # report. Retry only the local rename; never repeat a native operation.
-    for attempt in range(5):
-        try:
-            os.replace(temporary, path)
-            break
-        except PermissionError:
-            if attempt == 4:
-                raise
-            time.sleep(0.05)
 
 
 def persist_binding(config, self_id, room=None, *, path=CONFIG):

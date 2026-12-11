@@ -1,4 +1,5 @@
 """Synthetic management contracts; no account sends or live store writes."""
+import asyncio
 import hashlib
 import json
 from pathlib import Path
@@ -20,12 +21,28 @@ from plugins.astrbot_plugin_roleplay_gateway.persona import PersonaSnapshot
 from plugins.astrbot_plugin_roleplay_gateway.provider_gate import SpeakerInput
 import console_launcher_control as launcher
 from plugins.astrbot_plugin_roleplay_gateway import console_admin
-from plugins.astrbot_plugin_roleplay_gateway.gate import GateSettings
+from plugins.astrbot_plugin_roleplay_gateway.native_settings import settings_from_config as native_settings
 from plugins.astrbot_plugin_roleplay_gateway.reply_pacing import ReplyPacing
 from plugins.astrbot_plugin_roleplay_gateway.stream_reply import ReplyLimits
 
 
 class ContextManagementTests(unittest.IsolatedAsyncioTestCase):
+    async def test_clear_can_skip_new_backup_and_preserves_existing_backup(self):
+        await self.store.console_change(self.ns, {'version': '0:1:0', 'action': 'clear'})
+        backup = next((self.root / 'console-backups').glob('*.json')).stem
+        await self.store.console_change(self.ns, {'version': '1:1:1', 'action': 'restore', 'backupId': backup})
+        before = {p.name: p.read_bytes() for p in (self.root / 'console-backups').glob('*.json')}
+        result = await self.store.console_change(self.ns, {'version': '2:1:2', 'action': 'clear', 'backup': False})
+        self.assertEqual(result.turns, ())
+        self.assertEqual(before, {p.name: p.read_bytes() for p in (self.root / 'console-backups').glob('*.json')})
+        self.assertEqual(len((await self.store.snapshot(self.other)).turns), 1)
+
+    async def test_clear_backup_flag_is_strict_boolean(self):
+        for value in (0, 'false', None):
+            with self.assertRaises(ValueError):
+                await self.store.console_change(self.ns, {'version': '0:1:0', 'action': 'clear', 'backup': value})
+        self.assertEqual(len((await self.store.snapshot(self.ns)).turns), 1)
+
     async def asyncSetUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='console-management-')
         self.root = Path(self.temp.name)
@@ -42,7 +59,7 @@ class ContextManagementTests(unittest.IsolatedAsyncioTestCase):
         await self.store.close()
         self.temp.cleanup()
 
-    async def test_edit_reaches_actual_model_prompt_and_retains_original_recovery(self):
+    async def test_edit_reaches_actual_model_prompt_without_implicit_recovery(self):
         snapshot = await self.store.console_change(self.ns, self.base)
         self.assertEqual(snapshot.epoch, 1)
         self.assertTrue(snapshot.turns[0].inputs[0].edited)
@@ -50,8 +67,7 @@ class ContextManagementTests(unittest.IsolatedAsyncioTestCase):
                                 (SpeakerInput('u','用户','2','你好'),), runtime_boundary='用中文回复')
         self.assertIn('修改后的输入', str(prepared.parts))
         backups = list((self.root / 'console-backups').glob('*.json'))
-        self.assertEqual(len(backups), 1)
-        self.assertIn('原始输入', backups[0].read_text(encoding='utf-8'))
+        self.assertEqual(backups, [])
         other = await self.store.snapshot(self.other)
         self.assertEqual((other.epoch, other.turns[0].inputs[0].text), (0, '原始输入'))
 
@@ -77,17 +93,15 @@ class ContextManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snap.turns[1].replies[0].text,'合并修改后的回复')
         self.assertEqual(snap.turns[1].inputs[0].text,'第二次输入')
         self.assertEqual(snap.turns[0].replies[0].text,'原始回复')
-        self.assertEqual(len(list((self.root/'console-backups').glob('*.json'))),1)
+        self.assertEqual(list((self.root/'console-backups').glob('*.json')), [])
         with self.assertRaisesRegex(ValueError,'revision_conflict'):
             await self.store.console_change(self.ns,payload)
 
-    async def test_delete_group_keeps_opposite_side_and_restores_backup(self):
+    async def test_delete_group_keeps_opposite_side_without_implicit_backup(self):
         removed = await self.store.console_change(self.ns,{'version':'0:1:0','action':'delete_group','role':'user','messages':[{'sequence':1,'index':0}]})
         self.assertEqual(removed.turns[0].inputs,())
         self.assertEqual(removed.turns[0].replies[0].text,'原始回复')
-        backup=next((self.root/'console-backups').glob('*.json')).stem
-        restored=await self.store.console_change(self.ns,{'version':'1:1:1','action':'restore','backupId':backup})
-        self.assertEqual(restored.turns[0].inputs[0].text,'原始输入')
+        self.assertEqual(list((self.root/'console-backups').glob('*.json')), [])
 
     async def test_invalid_group_does_not_partially_change_messages(self):
         for refs in ([],[{'sequence':1,'index':False}], [{'sequence':1,'index':0},{'sequence':1,'index':0}], [{'sequence':1,'index':0},{'sequence':1,'index':99}]):
@@ -96,13 +110,13 @@ class ContextManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.store.snapshot(self.ns)).epoch,0)
         self.assertFalse((self.root/'console-backups').exists())
 
-    async def test_manual_backup_does_not_mutate_context_and_can_restore(self):
-        result = await self.store.console_change(self.ns, {'version':'0:1:0','action':'backup'})
-        self.assertEqual(result.epoch, 0)
-        backup = next((self.root / 'console-backups').glob('*.json')).stem
-        await self.store.console_change(self.ns, {'version':'0:1:0','action':'clear'})
-        restored = await self.store.console_change(self.ns, {'version':'1:1:1','action':'restore','backupId':backup})
-        self.assertEqual(restored.turns[0].replies[0].text, '原始回复')
+    async def test_manual_backup_is_rejected_without_mutation(self):
+        with self.assertRaisesRegex(ValueError, 'invalid_action'):
+            await self.store.console_change(self.ns, {'version':'0:1:0','action':'backup'})
+        snapshot = await self.store.snapshot(self.ns)
+        self.assertEqual(snapshot.epoch, 0)
+        self.assertEqual(snapshot.turns[0].replies[0].text, '原始回复')
+        self.assertFalse((self.root / 'console-backups').exists())
 
     async def test_compare_and_swap_rejects_stale_form(self):
         await self.store.console_change(self.ns, self.base)
@@ -123,13 +137,17 @@ class ContextManagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(service._memory_epochs[self.ns], snapshot.epoch)
         self.assertEqual(service._clearing_namespaces, {})
 
-    async def test_delete_and_restore_are_scoped_and_recoverable(self):
-        removed = await self.store.console_change(self.ns, {'version':'0:1:0','action':'delete_turn','sequence':1})
-        self.assertEqual(removed.turns, ())
+    async def test_delete_and_restore_use_existing_clear_recovery(self):
+        await self.store.console_change(self.ns, {'version':'0:1:0','action':'clear'})
         backup = next((self.root / 'console-backups').glob('*.json')).stem
-        restored = await self.store.console_change(self.ns, {'version':'1:1:1','action':'restore','backupId':backup})
+        await self.store.console_change(self.ns, {'version':'1:1:1','action':'restore','backupId':backup})
+        removed = await self.store.console_change(self.ns, {'version':'2:1:2','action':'delete_turn','sequence':1})
+        self.assertEqual(removed.turns, ())
+        self.assertEqual(len(list((self.root / 'console-backups').glob('*.json'))), 1)
+        restored = await self.store.console_change(self.ns, {'version':'3:1:3','action':'restore','backupId':backup})
         self.assertEqual(restored.turns[0].inputs[0].text, '原始输入')
-        self.assertEqual(restored.epoch, 2)
+        self.assertEqual(restored.epoch, 4)
+        self.assertEqual((await self.store.snapshot(self.other)).epoch, 0)
 
     async def test_summary_persists_and_clear_recovers_both_summary_and_history(self):
         summary = await self.store.console_change(self.ns, {'version':'0:1:0','action':'summary','text':'喜欢天文学'})
@@ -182,6 +200,70 @@ class ManagementSafetyTests(unittest.IsolatedAsyncioTestCase):
 
 
 class LauncherSafetyTests(unittest.TestCase):
+    def test_startup_failure_remains_visible_after_cleanup(self):
+        control = launcher.LauncherControl()
+        state = {'stage': 'stopped', 'startup_error': 'client_fingerprint_mismatch'}
+        with patch.object(launcher, 'read', return_value=state), patch.object(launcher, 'held', return_value=False):
+            status = control.status()
+        self.assertIn('本机微信版本与已验证版本不同', status['message'])
+        self.assertTrue(status['canStart'])
+        self.assertFalse(status['needsCleanup'])
+        self.assertFalse(status['active'])
+
+    def test_startup_failure_is_visible_during_cleanup(self):
+        control = launcher.LauncherControl()
+        state = {'stage': 'stopping', 'startup_error': 'client_fingerprint_mismatch'}
+        with patch.object(launcher, 'read', return_value=state), patch.object(launcher, 'held', return_value=True):
+            status = control.status()
+        self.assertIn('本机微信版本与已验证版本不同', status['message'])
+        self.assertIn('正在停止', status['message'])
+
+    def test_cancelled_start_is_reported_as_normal_stop(self):
+        control = launcher.LauncherControl()
+        state = {'stage': 'stopped', 'startup_error': 'startup_cancelled'}
+        with patch.object(launcher, 'read', return_value=state), patch.object(launcher, 'held', return_value=False):
+            status = control.status()
+        self.assertEqual(status['message'], '机器人已停止')
+
+    def test_claim_keeps_background_server_as_owner(self):
+        control = launcher.LauncherControl()
+        control.command({'action': 'claim', 'ownerPid': 123456})
+        self.assertEqual(control.owner_pid, launcher.os.getpid())
+
+    def test_upgrade_does_not_stop_active_legacy_services(self):
+        from scripts import astrbot_launcher as desktop
+        with patch.object(desktop, 'request', side_effect=[{'app': 'mitsuha-console', 'version': 3}, {'active': True}]), \
+                patch.object(desktop, 'upgrade_idle_server') as upgrade:
+            with self.assertRaisesRegex(RuntimeError, 'console_upgrade_requires_stopped_robot'):
+                desktop.ensure_server()
+            upgrade.assert_not_called()
+
+    def test_reopen_and_close_do_not_start_or_stop_services(self):
+        from scripts import astrbot_launcher as desktop
+        import types
+        class Event(list):
+            def __iadd__(self, fn):
+                self.append(fn)
+                return self
+        def window(*args, **kwargs):
+            return SimpleNamespace(events=SimpleNamespace(before_show=Event(), loaded=Event(), closing=Event()))
+        created = []
+        def create(*args, **kwargs):
+            value = window(); created.append(value); return value
+        def start(*args, **kwargs):
+            for callback in created[-1].events.loaded:
+                callback()
+            for callback in created[-1].events.closing:
+                self.assertTrue(callback())
+        module = types.ModuleType('webview')
+        module.create_window, module.start = create, start
+        with tempfile.TemporaryDirectory() as d, patch.object(desktop, 'DATA', Path(d)), \
+                patch.object(desktop, 'ensure_server'), patch.object(desktop, 'WindowLease'), \
+                patch.object(desktop, 'request') as request, patch.dict(sys.modules, {'webview': module}):
+            self.assertEqual(desktop.main([]), 0)
+            self.assertEqual(desktop.main([]), 0)
+        self.assertEqual([call.args[1]['action'] for call in request.call_args_list], ['claim', 'claim'])
+
     @unittest.skipUnless(sys.platform == 'win32', 'Windows desktop leases')
     def test_console_opens_beside_legacy_without_raising_it_and_stays_single_instance(self):
         from scripts import wechat_desktop_gui as gui
@@ -239,13 +321,34 @@ class LauncherSafetyTests(unittest.TestCase):
                 patch.object(control, 'status', return_value={'active': True, 'canReconnect': True}):
             session = 'a' * 32
             (Path(d) / 'desktop-start-status.json').write_text(json.dumps({'session_id': session}))
+            launcher.save_resume(True)
             control.command({'action': 'stop_for_exit'})
             self.assertTrue(launcher.resume_enabled())
+            self.assertFalse((Path(d) / ('desktop-stop-' + session)).exists())
             control.command({'action': 'stop'})
             self.assertFalse(launcher.resume_enabled())
 
 
 class ConfigurationApplicationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reconciliation_status_waits_for_management_mutation(self):
+        self.plugin.config['native_bridge_token'] = 'a' * 64
+        request = SimpleNamespace(method='GET', headers={'Authorization': 'Bearer ' + 'a' * 64})
+        # aiohttp is supplied by AstrBot in production, not the host test venv.
+        web = SimpleNamespace(json_response=lambda value, **kwargs: value)
+        with patch.dict(sys.modules, {'aiohttp': SimpleNamespace(web=web)}):
+            await self.admin.lock.acquire()
+            task = asyncio.create_task(self.admin.handle(request))
+            try:
+                await asyncio.sleep(0)
+                self.assertFalse(task.done())
+                self.plugin.config['console_context_limit'] = 24
+            finally:
+                self.admin.lock.release()
+                response = await task
+        data = response['data']
+        self.assertEqual(data['configVersion'], config_version(self.plugin.config))
+        self.assertEqual(data['settingsSaveSupported'], 1)
+
     async def asyncSetUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='console-apply-')
         self.root = Path(self.temp.name)
@@ -255,22 +358,21 @@ class ConfigurationApplicationTests(unittest.IsolatedAsyncioTestCase):
         digest = hashlib.sha256(prompt.encode()).hexdigest()
         filename = 'test-role-' + digest + '.txt'
         (self.root / 'roleplay/personas' / filename).write_text(prompt,encoding='utf-8')
-        self.config = {'enabled':True,'mode':'roleplay_stream','provider_id':'deepseek-flash-official',
-                       'platform_id':'test-qq','bot_self_id':'900','admin_private_ids':['100'], 'memory_admin_ids':['100'],
-                       'allowed_group_ids':['200'],'persona_id':'test-role','persona_name':'星星','persona_filename':filename,
+        self.config = {'mode':'roleplay_stream','provider_id':'deepseek-flash-official',
+                       'persona_id':'test-role','persona_name':'星星','persona_filename':filename,
                        'persona_sha256':digest,'reply_pacing':asdict(ReplyPacing(enabled=True)), 'native_reply_probability':1.0,
-                       'native_enabled':False,'wechat_enabled':False}
+                       'native_enabled':False}
         self.path = self.root / 'config/astrbot_plugin_roleplay_gateway_config.json'
         self.path.write_text(json.dumps(self.config),encoding='utf-8')
         self.provider = SimpleNamespace(model_name='deepseek-flash')
         self.provider.get_model = lambda:self.provider.model_name
         self.provider.set_model = lambda value:setattr(self.provider,'model_name',value)
-        self.service = SimpleNamespace(settings=GateSettings.from_mapping(self.config), _closing=False, blocked=False,
+        self.service = SimpleNamespace(settings=native_settings(self.config), _closing=False, blocked=False,
                                        persona=console_admin.load_persona(self.root/'roleplay/personas'/filename,persona_id='test-role',name='星星'),
                                        wait_idle=AsyncMock(), limits=ReplyLimits())
         self.status_snapshots = []
-        self.plugin = SimpleNamespace(config=self.config,settings=self.service.settings, service=self.service,
-                                      wechat_service=None,native_service=None,native_server=None,_console_busy=False,
+        self.plugin = SimpleNamespace(config=self.config,native_settings=self.service.settings,
+                                      native_service=self.service,native_server=None,_console_busy=False,
                                       context=SimpleNamespace(get_provider_by_id=lambda _:self.provider),
                                       _stream_provider=AsyncMock(return_value=self.provider),
                                       _write_runtime_status=lambda _: self.status_snapshots.append(self.plugin._console_busy))
@@ -281,7 +383,7 @@ class ConfigurationApplicationTests(unittest.IsolatedAsyncioTestCase):
         self.temp.cleanup()
 
     def settings_request(self):
-        pacing={k:v for k,v in self.config['reply_pacing'].items() if k not in ('enabled','first_delay_mean','first_delay_std','interval_mean','interval_std')}
+        pacing={k:v for k,v in self.config['reply_pacing'].items() if k not in ('enabled','probability','first_delay_mean','first_delay_std','interval_mean','interval_std')}
         return {'op':'settings','configVersion':config_version(self.config),'model':'deepseek-test','pacing':pacing,
                 'nativeReplyProbability':1.0,'contextLimit':8}
 

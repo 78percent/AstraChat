@@ -316,7 +316,7 @@ class MemoryStore:
         if type(complete) is not bool:
             raise ValueError("invalid_memory_completion")
         inputs_json = json.dumps([asdict(value) for value in inputs], ensure_ascii=False)
-        # Keep QQ's legacy payload readable by the previous MemoryReply class.
+        # Retain the legacy payload shape for records with a platform receipt.
         # Its local dispatch reference remains in the delivery ledger.
         replies_json = json.dumps([
             {"sequence": value.sequence, "message_id": value.message_id, "text": value.text}
@@ -358,7 +358,7 @@ class MemoryStore:
 
     async def console_change(self, namespace: Namespace, payload: dict):
         """Explicit operator edits with a recovery snapshot and revision check."""
-        from .console_memory import change
+        from .console.memory import change
         return await _offload(lambda: change(self, namespace, payload))
 
     async def clear_summary(self, namespace: Namespace) -> MemorySnapshot:
@@ -388,6 +388,17 @@ class MemoryStore:
                                      namespace.values).fetchone()
                     return self._snapshot(db, namespace, row, 12)
         return await _offload(work)
+
+    async def namespaces(self, *, limit=201):
+        """Enumerate existing namespaces without creating or exposing their contents."""
+        def read():
+            with self._lock:
+                rows = self._db().execute(
+                    'SELECT platform_id,kind,peer_id,persona_id FROM memory_namespaces LIMIT ?',
+                    (limit,),
+                ).fetchall()
+                return tuple(Namespace(*tuple(row)) for row in rows)
+        return await _offload(read)
 
     async def close(self) -> None:
         def work() -> None:

@@ -14,13 +14,13 @@ GATE = threading.BoundedSemaphore(2)
 ERROR_STATUS = {'session_not_found': 404, 'session_changed': 409, 'invalid_request': 400}
 
 
-def manage_live(payload):
-    if not isinstance(payload, dict) or payload.get('op') not in ('status', 'models', 'model_key', 'model_test', 'personas', 'context', 'settings', 'persona_save', 'persona_select', 'persona_read', 'persona_delete', 'features'):
+def manage_live(payload, *, container=CONTAINER):
+    if not isinstance(payload, dict) or payload.get('op') not in ('status', 'models', 'vision_models', 'vision_test', 'model_key', 'search_key', 'model_test', 'personas', 'context', 'settings', 'persona_save', 'persona_select', 'persona_read', 'persona_delete', 'features', 'native_disable'):
         raise BridgeError('invalid_request', 400)
     script = READER.with_name('console_runtime_request.py').read_text(encoding='utf-8')
     try:
         options = {'creationflags': subprocess.CREATE_NO_WINDOW} if hasattr(subprocess, 'CREATE_NO_WINDOW') else {}
-        result = subprocess.run(['docker', 'exec', '-i', CONTAINER, 'python', '-c', script],
+        result = subprocess.run(['docker', 'exec', '-i', container, 'python', '-c', script],
                                 input=json.dumps(payload, ensure_ascii=True).encode(), capture_output=True, timeout=55, **options)
         if result.returncode or len(result.stdout) > 8 * 1024 * 1024:
             raise BridgeError('management_unavailable')
@@ -28,7 +28,10 @@ def manage_live(payload):
         if not value.get('ok'):
             code = value.get('error', '')
             code = code if isinstance(code, str) and re.fullmatch('[a-z_]{1,100}', code) else 'management_failed'
-            raise BridgeError(code, 409 if code == 'revision_conflict' else 400 if code.startswith('invalid_') else 503)
+            status = value.get('httpStatus')
+            if type(status) is not int or not 400 <= status <= 599:
+                status = 409 if code == 'revision_conflict' else 400 if code.startswith('invalid_') else 503
+            raise BridgeError(code, status)
         return value['data']
     except (OSError, subprocess.TimeoutExpired, ValueError):
         raise BridgeError('management_unavailable') from None
@@ -63,13 +66,13 @@ def request_args(path, query):
     return ['session', identifier, *numbers]
 
 
-def fetch_live(path, query):
+def fetch_live(path, query, *, container=CONTAINER):
     args = request_args(path, query)
     if not GATE.acquire(blocking=False):
         raise BridgeError('reader_busy', 503)
     try:
         options = {'creationflags': subprocess.CREATE_NO_WINDOW} if hasattr(subprocess, 'CREATE_NO_WINDOW') else {}
-        result = subprocess.run(['docker', 'exec', '-i', CONTAINER, 'python', '-', *args],
+        result = subprocess.run(['docker', 'exec', '-i', container, 'python', '-', *args],
                                 input=READER.read_bytes(), capture_output=True, timeout=12, **options)
         if result.returncode or len(result.stdout) > 8 * 1024 * 1024:
             raise BridgeError('runtime_unavailable')

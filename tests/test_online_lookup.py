@@ -67,29 +67,32 @@ class IntentTests(unittest.TestCase):
                 LookupSettings.from_mapping(value)
 
     def test_chat_and_negative_queries_do_not_trigger(self):
-        for text in ('你好三叶','今天很累','今天天气真好','不要搜索，陪我聊聊','别联网查资料','不用搜索，解释一下彩虹',
+        for text in ('你好小鲸鱼','今天很累','今天天气真好','不要搜索，陪我聊聊','别联网查资料','不用搜索，解释一下彩虹',
                      '你是什么角色','我们是什么关系','今天是什么心情','你喜欢的颜色是什么','你是谁'):
             with self.subTest(text=text):
                 self.assertIsNone(classify_lookup(text))
 
     def test_explicit_query_and_visible_mentions(self):
-        for text in ('/查 Python asyncio','三叶，帮我查 Python asyncio','@机器人\u2005搜索 Python asyncio'):
+        for text, expected in (('/查 Python asyncio', 'Python asyncio'),
+                               ('小鲸鱼，帮我查 Python asyncio', '帮我查 Python asyncio'),
+                               ('@机器人\u2005搜索 Python asyncio', '搜索 Python asyncio'),
+                               ('Python asyncio 帮我查一下版本', 'Python asyncio 帮我查一下版本')):
             with self.subTest(text=text):
-                plan = classify_lookup(text)
+                plan = classify_lookup(text, wake_names=('小鲸鱼',))
                 self.assertEqual(plan.kind,'search')
-                self.assertEqual(plan.query,'Python asyncio')
-                self.assertTrue(research_eligible(text))
+                self.assertEqual(plan.query, expected)
+                self.assertTrue(research_eligible(text, wake_names=('小鲸鱼',)))
 
     def test_teaching_has_no_network_requirement(self):
-        for text in ('三叶，解释一下彩虹','教我Python列表','什么是微积分','What is a coroutine?'):
+        for text in ('小鲸鱼，解释一下彩虹','教我Python列表','什么是微积分','What is a coroutine?'):
             self.assertEqual(classify_lookup(text).kind,'knowledge')
 
     def test_weather_explicit_location_and_day(self):
-        cases = [('三叶，帮我查一下武汉明天天气','武汉',1),('北京今天天气怎么样','北京',0),
+        cases = [('小鲸鱼，帮我查一下武汉明天天气','武汉',1),('北京今天天气怎么样','北京',0),
                  ('查上海后天天气','上海',2),('weather in London tomorrow','London',1)]
         for text,city,day in cases:
             with self.subTest(text=text):
-                plan = classify_lookup(text,wake_names=('三叶',))
+                plan = classify_lookup(text,wake_names=('小鲸鱼',))
                 self.assertEqual((plan.kind,plan.city,plan.day_offset),('weather',city,day))
 
     def test_no_inferred_weather_location(self):
@@ -97,7 +100,7 @@ class IntentTests(unittest.TestCase):
             self.assertEqual(classify_lookup(text).city,'')
 
     def test_github_known_repo_and_project_discovery(self):
-        plan = classify_lookup('三叶，看看 https://github.com/AstrBotDevs/AstrBot 的README')
+        plan = classify_lookup('小鲸鱼，看看 https://github.com/AstrBotDevs/AstrBot 的README')
         self.assertEqual((plan.kind,plan.repo),('github_repo','AstrBotDevs/AstrBot'))
         self.assertEqual(classify_lookup('帮我找一个开源项目做知识库').kind,'github_search')
         self.assertIsNone(classify_lookup('https://evil.example/AstrBotDevs/AstrBot'))
@@ -160,9 +163,12 @@ class LookupTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_query_credentials_and_overlong_queries_not_sent(self):
         service=self.service()
-        for query,reason in [('api_key=sk-secretvalue123456789','query_contains_credentials'),('长'*129,'query_length_invalid'),('','query_length_invalid')]:
+        for query,reason in [('api_key=sk-secretvalue123456789','query_contains_credentials'),('长'*2001,'query_length_invalid'),('','query_length_invalid')]:
             self.assertEqual((await self.lookup(service,LookupPlan('search',query=query))).reason,reason)
         self.assertEqual(self.search_calls,[])
+        longest = '长' * 2000
+        self.assertEqual((await self.lookup(service, LookupPlan('search', query=longest))).status, 'ok')
+        self.assertEqual(self.search_calls, [longest])
 
     async def test_sources_are_bounded_deduplicated_and_private_urls_removed(self):
         async def search(query):
@@ -351,6 +357,44 @@ class LookupTests(unittest.IsolatedAsyncioTestCase):
             session.responses['https://api.github.com/repos/example/project/'+path]=FakeResponse({},status=404)
         result=await self.lookup(self.service(session),LookupPlan('github_repo',repo='example/project'))
         self.assertEqual(result.status,'ok');self.assertEqual(len(result.sources),1)
+
+    async def test_github_has_time_to_read_content_beyond_general_search_budget(self):
+        session = self.github_session()
+        for response in session.responses.values():
+            response.delay = .2
+        settings = LookupSettings(enabled=True, timeout_seconds=.1, github_timeout_seconds=.6)
+        service = OnlineLookupService(settings, search=self.search, session_factory=lambda: session)
+        self.services.append(service)
+        result = await self.lookup(service, LookupPlan('github_repo', repo='example/project'))
+        self.assertEqual(result.status, 'ok', result.reason)
+        self.assertIn('Read-only test', result.sources[1].excerpt)
+
+    async def test_github_failed_optional_release_keeps_readme(self):
+        session = self.github_session()
+        session.responses['https://api.github.com/repos/example/project/releases/latest'] = FakeResponse({}, status=503)
+        result = await self.lookup(self.service(session), LookupPlan('github_repo', repo='example/project'))
+        self.assertEqual(result.status, 'ok')
+        self.assertEqual(len(result.sources), 2)
+        self.assertIn('Read-only test', result.sources[1].excerpt)
+        self.assertIn('release', result.data)
+
+    async def test_github_slow_optional_release_does_not_discard_readme(self):
+        session = self.github_session()
+        session.responses['https://api.github.com/repos/example/project/releases/latest'].delay = 10
+        settings = LookupSettings(enabled=True, github_timeout_seconds=2)
+        service = OnlineLookupService(settings, search=self.search, session_factory=lambda: session)
+        self.services.append(service)
+        result = await self.lookup(service, LookupPlan('github_repo', repo='example/project'), timeout_seconds=3)
+        self.assertEqual(result.status, 'ok', result.reason)
+        self.assertIn('Read-only test', result.sources[1].excerpt)
+        self.assertEqual(service.pending_tasks, 0)
+
+    async def test_github_missing_metadata_is_not_success_from_optional_sources(self):
+        session = self.github_session()
+        session.responses['https://api.github.com/repos/example/project'] = FakeResponse({}, status=404)
+        result = await self.lookup(self.service(session), LookupPlan('github_repo', repo='example/project'))
+        self.assertEqual(result.status, 'error')
+        self.assertFalse(result.sources)
 
     async def test_github_repo_path_injection_and_private_repo_rejected(self):
         service=self.service(self.github_session())

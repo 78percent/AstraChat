@@ -158,7 +158,7 @@ def _runtime_contract() -> tuple[str, str, type, type]:
         raise AdapterUnavailable("runtime_unavailable") from None
 
 
-def _extra_body(value: Any) -> dict:
+def _extra_body(value: Any, *, maximum: int = 1200) -> dict:
     if not isinstance(value, dict):
         raise AdapterUnavailable("invalid_extra_body")
     allowed = {"thinking", "temperature", "top_p", "max_tokens", "max_completion_tokens"}
@@ -178,8 +178,8 @@ def _extra_body(value: Any) -> dict:
         raise AdapterUnavailable("conflicting_output_limits")
     result = copy.deepcopy(value)
     if not {"max_tokens", "max_completion_tokens"} & set(result):
-        result["max_tokens"] = 1200
-    if any(result.get(key, 0) > 1200 for key in ("max_tokens", "max_completion_tokens")):
+        result["max_tokens"] = maximum
+    if any(result.get(key, 0) > maximum for key in ("max_tokens", "max_completion_tokens")):
         raise AdapterUnavailable("output_limit_exceeds_gate")
     return result
 
@@ -363,13 +363,17 @@ class FailFastOpenAI:
         model = p.get_model()
         if not isinstance(model, str) or not model.strip() or model == "unknown":
             raise AdapterUnavailable("model_required")
-        extra = _extra_body(config.get("custom_extra_body", {}))
-        config["custom_extra_body"] = copy.deepcopy(extra)
         base_url = str(p.client.base_url)
         parsed_url = urlsplit(base_url)
         if (parsed_url.scheme != "https" or not parsed_url.hostname or parsed_url.username
                 or parsed_url.password or parsed_url.query or parsed_url.fragment):
             raise AdapterUnavailable("https_endpoint_required")
+        # Kouri also routes reasoning models: their thought tokens share the
+        # output budget. 1200 can expire before any speech is generated.
+        maximum = (8192 if config.get("id") == "kouri-chat"
+                   and parsed_url.hostname == "api.kouri.chat" else 1200)
+        extra = _extra_body(config.get("custom_extra_body", {}), maximum=maximum)
+        config["custom_extra_body"] = copy.deepcopy(extra)
         if not callable(getattr(p.client, "with_options", None)):
             raise AdapterUnavailable("sdk_copy_capability_missing")
         clone = copy.copy(p)

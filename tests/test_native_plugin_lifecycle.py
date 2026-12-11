@@ -1,15 +1,18 @@
-"""Integration of the third service with the existing plugin's lifecycle."""
+"""Desktop WeChat gateway lifecycle."""
+import json
 from unittest.mock import patch
 import unittest
-import test_gateway_adapter as fixture
+import gateway_fixture as fixture
 from plugins.astrbot_plugin_roleplay_gateway import native_bridge
 
 
 class FakeServer:
     fail = False
 
-    def __init__(self, settings, token, *, accept, emit, voice_enabled=False):
+    def __init__(self, settings, token, *, accept, emit, voice_enabled=False, image_enabled=False,
+                 permissions_changed=None, account_id="", session_id=""):
         self.settings, self.accept = settings, accept
+        self.image_enabled = image_enabled
         self.voice_enabled = voice_enabled
         self.started = self.closed = False
 
@@ -23,8 +26,40 @@ class FakeServer:
 
 
 class NativePluginTests(unittest.IsolatedAsyncioTestCase):
+    def test_lookup_errors_are_visible_at_warning_level(self):
+        with patch.object(fixture.adapter, 'logger') as logger:
+            record = {'code': 'lookup_result', 'status': 'error', 'reason': 'lookup_timeout'}
+            fixture.adapter.RoleplayGateway._emit(record)
+            logger.warning.assert_called_once()
+            self.assertIn('lookup_timeout', logger.warning.call_args.args[0])
+            logger.info.assert_not_called()
+            fixture.adapter.RoleplayGateway._emit({'code': 'lookup_result', 'status': 'ok'})
+            logger.info.assert_called_once()
+            logger.reset_mock()
+            fixture.adapter.RoleplayGateway._emit({'code': 'provider_attempt_failed', 'reason': 'provider_request_failed'})
+            logger.warning.assert_called_once()
+            logger.info.assert_not_called()
+
+    async def test_offline_pending_marker_blocks_and_releases_admission(self):
+        await self.plugin.initialize()
+        marker = self.plugin_data / 'console-offline-pending.json'
+        self.assertTrue(self.plugin._native_enabled())
+        marker.write_text('{}', encoding='utf-8')
+        self.assertFalse(self.plugin._native_enabled())
+        self.plugin._write_runtime_status('pending_test')
+        status = json.loads((self.plugin_data / 'runtime-status.json').read_text('utf-8'))
+        self.assertTrue(status['services']['native']['ready'])
+        self.assertTrue(status['services']['native']['enabled'])
+        self.assertFalse(self.plugin._native_enabled())
+        marker.unlink()
+        self.assertTrue(self.plugin._native_enabled())
+        self.plugin._console_busy = True
+        self.plugin._write_runtime_status('saving_test')
+        status = json.loads((self.plugin_data / 'runtime-status.json').read_text('utf-8'))
+        self.assertTrue(status['services']['native']['enabled'])
+        self.assertFalse(self.plugin._native_enabled())
     async def asyncSetUp(self):
-        await fixture.RoleplayAdapterTests.asyncSetUp(self)
+        await fixture.RoleplayFixture.asyncSetUp(self)
         self.config.update(native_enabled=True, native_self_id="wxid_bot",
                            native_allowed_group_ids=["123@chatroom"], native_admin_ids=[],
                            native_bridge_token="a"*64, native_reply_probability=1.0)
@@ -35,17 +70,16 @@ class NativePluginTests(unittest.IsolatedAsyncioTestCase):
         self.server_patch.start()
 
     async def asyncTearDown(self):
-        await fixture.RoleplayAdapterTests.asyncTearDown(self)
+        await fixture.RoleplayFixture.asyncTearDown(self)
         self.server_patch.stop()
         FakeServer.fail = False
 
-    async def test_separate_memory_and_shared_parallel_limit(self):
+    async def test_native_memory_and_parallel_limit(self):
         await self.plugin.initialize()
         self.assertTrue(self.plugin.native_server.started)
         self.assertEqual(self.plugin.native_service.settings.reply_pacing.probability, 1.0)
-        self.assertEqual(self.plugin.service.settings.reply_pacing.probability, .6)
         self.assertEqual(self.plugin.native_service.memory.path.parent, self.plugin_data / "native")
-        self.assertIs(self.plugin.native_service._parallel, self.plugin.service._parallel)
+        self.assertIs(self.plugin.native_service._parallel, self.plugin._shared_parallel)
         self.assertTrue(self.plugin._native_enabled())
         native = self.plugin.native_server
         await self.plugin.terminate()
@@ -53,10 +87,9 @@ class NativePluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.plugin.native_service)
         self.assertIsNone(self.plugin.native_server)
 
-    async def test_native_failure_keeps_qq_alive(self):
+    async def test_native_bind_failure_is_reported(self):
         FakeServer.fail = True
         await self.plugin.initialize()
-        self.assertIsNotNone(self.plugin.service)
         self.assertIsNone(self.plugin.native_service)
         self.assertIsNone(self.plugin.native_server)
         self.assertTrue(any(row.get("code") == "native_initialization_failed" for row in self.logs))
@@ -82,11 +115,10 @@ class NativePluginTests(unittest.IsolatedAsyncioTestCase):
         await self.plugin.on_astrbot_loaded()
         self.assertIs(self.plugin.native_server, original)
 
-    async def test_voice_addressee_flag_is_native_only_and_reload_bound(self):
+    async def test_voice_addressee_flag_is_reload_bound(self):
         self.config.update(native_voice_enabled=True, native_group_voice_ai_wake=True)
         await self.plugin.initialize()
         self.assertTrue(self.plugin.native_service.group_voice_ai_wake)
-        self.assertFalse(self.plugin.service.group_voice_ai_wake)
         self.assertTrue(self.plugin._native_enabled())
         self.config['native_group_voice_ai_wake'] = False
         self.assertFalse(self.plugin._native_enabled())
@@ -95,7 +127,6 @@ class NativePluginTests(unittest.IsolatedAsyncioTestCase):
         self.config.update(native_voice_enabled=False, native_group_voice_ai_wake=True)
         await self.plugin.initialize()
         self.assertIsNone(self.plugin.native_service)
-        self.assertIsNotNone(self.plugin.service)
         self.config.update(native_voice_enabled=True, native_group_voice_ai_wake='true')
         await self.plugin._initialize_native_service(allow_missing=False)
         self.assertIsNone(self.plugin.native_service)

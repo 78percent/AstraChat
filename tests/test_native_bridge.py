@@ -51,7 +51,7 @@ class NativeBridgeTests(unittest.IsolatedAsyncioTestCase):
 
     def event(self, **changes):
         value = {"type": "event", "session": self.connection.session, "id": "123456789",
-                 "room": "123@chatroom", "sender": "wxid_member", "text": "三叶你好",
+                 "room": "123@chatroom", "sender": "wxid_member", "text": "小鲸鱼你好",
                  "mentions": ["wxid_bot"], "received_at": self.now}
         value.update(changes)
         return value
@@ -263,20 +263,33 @@ class NativeBridgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum(value["type"] == "send" for value in self.socket.messages), 1)
         self.assertEqual(self.connection.pending, {})
 
+    async def test_slow_model_reply_after_thirty_seconds_is_dispatched(self):
+        event, sender = await self.admit()
+        self.now += 57
+        task = asyncio.create_task(sender(event, "慢模型的完整回答"))
+        await asyncio.sleep(0)
+        if task.done():
+            await task
+        packet = self.socket.messages[-1]
+        self.assertEqual(packet['type'], 'send')
+        self.assertEqual(packet['expires_at'], event.received_at + 65)
+        await self.complete(packet)
+        self.assertIs(type(await task), ApiAccepted)
+
     async def test_expired_reply_is_not_dispatched(self):
         event, sender = await self.admit()
-        self.now += 30
+        self.now += 180
         with self.assertRaises(DefiniteSendFailure):
             await sender(event, "过期回复")
         self.assertFalse(any(value["type"] == "send" for value in self.socket.messages))
 
-    async def test_reply_deadline_never_outlives_original_ingress_window(self):
+    async def test_reply_deadline_never_outlives_original_reply_window(self):
         event, sender = await self.admit()
-        self.now += 28
+        self.now += 178
         task = asyncio.create_task(sender(event, "最后一段"))
         await asyncio.sleep(0)
         packet = self.socket.messages[-1]
-        self.assertEqual(packet["expires_at"], event.received_at + 30)
+        self.assertEqual(packet["expires_at"], event.received_at + 180)
         await self.complete(packet)
         await task
 
@@ -302,12 +315,12 @@ class NativeBridgeTests(unittest.IsolatedAsyncioTestCase):
                 self.connection.events.clear()
                 self.now = host_ingress + offset
                 event, sender = await self.admit(id=str(index), received_at=host_ingress)
-                self.now += 30
+                self.now += 180
                 before = sum(value["type"] == "send" for value in self.socket.messages)
                 with self.assertRaises(DefiniteSendFailure):
                     await sender(event, "已过期")
                 self.assertEqual(sum(value["type"] == "send" for value in self.socket.messages), before)
-                await self.admit(id=str(index + 10), received_at=host_ingress + 30)
+                await self.admit(id=str(index + 10), received_at=host_ingress + 180)
                 self.assertNotIn(str(index), self.connection.events)
 
     async def test_close_settles_send_and_rejects_later_sends(self):
@@ -363,7 +376,7 @@ class NativeBridgeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_research_profile_requires_enabled_original_query(self):
         self.server.research_enabled = True
-        event, sender = await self.admit(text="三叶，帮我查一下武汉天气")
+        event, sender = await self.admit(text="小鲸鱼，帮我查一下武汉天气")
         task = asyncio.create_task(sender(event, "a" * 400))
         await asyncio.sleep(0)
         packet = self.socket.messages[-1]
@@ -383,7 +396,7 @@ class NativeBridgeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_changed_event_text_cannot_upgrade_original_chat_profile(self):
         self.server.research_enabled = True
-        event, sender = await self.admit(text="三叶你好")
+        event, sender = await self.admit(text="小鲸鱼你好")
         task = asyncio.create_task(sender(replace(event, text="/查 武汉天气"), "短句"))
         await asyncio.sleep(0)
         packet = self.socket.messages[-1]
@@ -396,12 +409,12 @@ class NativeBridgeTests(unittest.IsolatedAsyncioTestCase):
         event, sender = await self.admit(text="/查 武汉天气")
         with self.assertRaises(DefiniteSendFailure):
             await sender(event, "字" * 342)
-        self.now += 28
+        self.now += 178
         task = asyncio.create_task(sender(event, "a" * 400))
         await asyncio.sleep(0)
         packet = self.socket.messages[-1]
         self.assertEqual(packet["profile"], "research")
-        self.assertEqual(packet["expires_at"], event.received_at + 30)
+        self.assertEqual(packet["expires_at"], event.received_at + 180)
         await self.complete(packet)
         await task
 
@@ -419,7 +432,7 @@ class NativeBridgeTests(unittest.IsolatedAsyncioTestCase):
         await self.server._frame(self.connection, self.event(id="257"))
         self.assertEqual(self.socket.messages[-1]["result"], "REJECTED")
         self.assertEqual(len(self.calls), 256)
-        self.now += 31
+        self.now += 181
         await self.admit(id="258")
         self.assertEqual(len(self.connection.events), 1)
 

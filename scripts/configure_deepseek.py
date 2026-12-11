@@ -32,8 +32,11 @@ def checked_child(root: Path, relative: str, *, must_exist: bool = True) -> Path
 
 
 def validate_evidence(report: dict) -> None:
+    # Keep accepting previously generated model-only evidence.
+    if report.get("scope") not in ("official_api_only_no_chat_latency_claim",
+                                  "official_api_only_no_qq_latency_claim"):
+        raise ConfigurationError("successful_container_evidence_required")
     expected = {
-        "scope": "official_api_only_no_qq_latency_claim",
         "runtime": "astrbot_container_linux",
         "models_http_status": 200,
         "generation_http_status": 200,

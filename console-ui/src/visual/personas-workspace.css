@@ -1,0 +1,242 @@
+/* Role cards only. The books are illustrations, not runtime card metadata. */
+.workspace[data-view="personas"] { --folio-art-size: 192px; }
+.workspace[data-view="personas"] #content { position: relative; }
+.workspace[data-view="personas"] .page {
+  position: static;
+  max-width: 1040px;
+  margin-inline: auto;
+  padding: clamp(28px, 6vh, 64px) clamp(20px, 4vw, 58px) calc(var(--folio-art-size) + 24px);
+}
+.persona-folio {
+  --folio-display: Georgia, "Noto Serif CJK SC", "Songti SC", "SimSun", serif;
+  container: persona-page / inline-size;
+  color: var(--ink);
+}
+.persona-folio svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.persona-folio :is(.folio-toolbar, .folio-tools, .folio-writing-head, .folio-editor-actions) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.folio-toolbar {
+  justify-content: space-between;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+.folio-toolbar h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0;
+  font: 400 clamp(26px, 3vw, 34px)/1.3 var(--folio-display);
+}
+.folio-toolbar h2 span {
+  font: 500 14px/1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.persona-folio .folio-import:disabled {
+  min-height: 44px;
+  padding: 0 3px;
+  border: 0;
+  background: transparent !important;
+  font-size: 13px;
+}
+.folio-tools .button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.folio-grid {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 214px), 1fr));
+  gap: clamp(16px, 2.4vw, 28px);
+  margin: clamp(22px, 3vw, 34px) 0 0;
+  padding: 0;
+}
+.folio-grid > li { min-width: 0; }
+.folio-bloom { --folio-paper: #6b475d; --folio-ink: #ffeff2; }
+.folio-portico { --folio-paper: #ded3bc; --folio-ink: #333c35; }
+.folio-moonridge { --folio-paper: #3f5365; --folio-ink: #f2efdf; }
+
+.folio-cover {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-rows: minmax(0, .85fr) minmax(0, 1.5fr) auto;
+  width: 100%;
+  aspect-ratio: 4 / 4.8;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 4px 12px 12px 4px;
+  text-align: start;
+  background: var(--folio-paper);
+  color: var(--folio-ink);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--folio-ink) 26%, var(--folio-paper)),
+              0 6px 14px -9px #221d2780;
+}
+.folio-cover::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  z-index: 1;
+  inset: 0 auto 0 0;
+  width: 9px;
+  border-inline-end: 1px solid #ffffff24;
+  background: linear-gradient(90deg, #1410182a, transparent 65%, #1410181c);
+}
+.folio-cover-head {
+  display: flex;
+  align-items: flex-start;
+  padding: clamp(19px, 2.4vw, 30px) 18px 0 clamp(22px, 2.7vw, 34px);
+}
+.folio-cover-name {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font: 400 clamp(24px, 2.15vw, 32px)/1.38 var(--folio-display);
+  letter-spacing: .025em;
+}
+.folio-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: cover;
+  object-position: center bottom;
+  user-select: none;
+}
+.folio-imprint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 4px 18px 6px 24px;
+  background: var(--folio-paper);
+  color: var(--folio-ink);
+  font: 500 12px/1.4 var(--font-ui);
+}
+.folio-imprint span { display: inline-flex; align-items: center; gap: 4px; }
+.folio-imprint span svg { width: 14px; height: 14px; }
+.folio-imprint > svg { margin-inline-start: auto; }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .folio-cover { transition: transform 160ms ease, box-shadow 160ms ease; }
+  .folio-cover:hover { transform: translateY(-3px); box-shadow: 0 10px 22px -12px #211c2a9c; }
+}
+.folio-cover:focus-visible { outline: 3px solid var(--accent); outline-offset: 5px; }
+
+/* Open manuscript: one writing column, with the same cover as a small bookmark. */
+.folio-manuscript { max-width: 740px; margin-inline: auto; }
+.folio-edit-nav { margin-bottom: clamp(20px, 3.6vh, 38px); }
+.persona-folio :is(.folio-back, .folio-preview) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: 500 14px/1.4 var(--font-ui);
+}
+.persona-folio :is(.folio-back, .folio-preview):hover { color: var(--accent); background: var(--side); }
+.folio-back svg { transform: rotate(180deg); }
+.folio-title-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 20px;
+  padding-bottom: clamp(17px, 3vh, 28px);
+  border-bottom: 1px solid var(--line);
+}
+.folio-mini {
+  width: 54px;
+  height: 70px;
+  padding-top: 12px;
+  object-fit: contain;
+  background: var(--folio-paper);
+  border-inline-start: 3px solid color-mix(in srgb, var(--folio-paper) 82%, #211725);
+  border-radius: 2px 5px 5px 2px;
+}
+.folio-title-field { display: grid; gap: 3px; min-width: 0; }
+.folio-title-field > span { font-size: 13px; color: var(--muted); }
+.persona-folio .persona-name-input {
+  width: 100%;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--ink);
+  font: 400 clamp(25px, 3vw, 37px)/1.4 var(--folio-display);
+}
+.folio-writing { padding-top: clamp(12px, 2vh, 24px); }
+.folio-writing-head { justify-content: space-between; min-height: 44px; margin-bottom: 6px; }
+.folio-writing-head label { font-size: 15px; font-weight: 550; }
+.persona-folio #lib-persona-text {
+  display: block;
+  padding: 8px 3px;
+  width: 100%;
+  min-height: 160px;
+  height: clamp(190px, 30vh, 340px);
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ink);
+  font: 400 16px/1.95 var(--font-ui);
+  resize: vertical;
+}
+.folio-editor-actions { justify-content: space-between; padding-top: 16px; border-top: 1px solid var(--line); }
+.folio-editor-actions .link-button { min-height: 44px; color: var(--muted); font-size: 14px; }
+.folio-editor-actions [data-action="lib-delete-persona"]:hover { color: var(--danger); }
+.folio-editor-actions .folio-tools { margin-inline-start: auto; }
+.folio-seedling { position: absolute; right: 18px; bottom: 16px; margin: 0; pointer-events: none; }
+.folio-seedling img { display: block; width: var(--folio-art-size); height: var(--folio-art-size); object-fit: contain; user-select: none; }
+
+#dialog:has(.persona-prompt-preview) { width: min(720px, calc(100vw - 32px)); }
+#dialog .persona-prompt-preview .lib-prompt-preview {
+  max-height: 58dvh;
+  overflow-y: auto;
+  padding: 8px 2px;
+  background: transparent;
+  color: var(--ink);
+  font: 400 16px/1.9 var(--font-ui);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#dialog:has(.persona-prompt-preview) #cancel-dialog { display: none; }
+
+@container persona-page (max-width: 590px) {
+  .folio-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 16px; }
+  .folio-toolbar { row-gap: 8px; }
+  .folio-cover-name { font-size: clamp(20px, 4.8cqi, 26px); }
+}
+@container persona-page (max-width: 365px) {
+  .folio-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .folio-cover { min-height: 170px; }
+  .folio-cover-head { padding: 13px 6px 0 14px; }
+  .folio-cover-name { font-size: 19px; line-height: 1.28; }
+  .folio-imprint { min-height: 30px; padding: 3px 8px 3px 13px; gap: 4px; font-size: 11px; }
+  .folio-imprint > svg { width: 13px; }
+  .folio-title-row { gap: 13px; }
+  .folio-tools { column-gap: 8px; }
+}
+@container persona-page (max-width: 260px) {
+  .folio-grid { grid-template-columns: minmax(0, 1fr); }
+  .folio-cover { max-width: 210px; }
+}
+@media (max-width: 760px) {
+  .workspace[data-view="personas"] .page { padding: 22px 16px calc(var(--folio-art-size) + 24px); }
+  .folio-seedling { right: 12px; bottom: 12px; }
+  .workspace[data-view="personas"] { --folio-art-size: 160px; }
+}

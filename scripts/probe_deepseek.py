@@ -109,7 +109,7 @@ def measure_stream(events: Iterable[str], start: float, clock=time.perf_counter)
 def probe_config(config_value: dict, model_override: str | None = None,
                  models_only: bool = False, transport: str = "system") -> dict:
     report = {"checked_at": datetime.now(timezone.utc).isoformat(),
-              "scope": "official_api_only_no_qq_latency_claim", "models_only": models_only,
+              "scope": "official_api_only_no_chat_latency_claim", "models_only": models_only,
               "authenticated": False, "models_http_status": None, "success": False,
               "transport": transport, "request_stage": "configuration"}
     try:
@@ -188,7 +188,7 @@ def probe(config_path: Path, model_override: str | None = None,
         config_value = json.loads(config_path.read_text("utf-8-sig"))
     except Exception as exc:
         return {"checked_at": datetime.now(timezone.utc).isoformat(),
-                "scope": "official_api_only_no_qq_latency_claim", "models_only": models_only,
+                "scope": "official_api_only_no_chat_latency_claim", "models_only": models_only,
                 "transport": transport, "request_stage": "configuration", "success": False,
                 **safe_error(exc)}
     return probe_config(config_value, model_override, models_only, transport)

@@ -3,7 +3,7 @@
 No file reads, personas, history writes, network creation or fallback routing.
 The producer is normally a closure over FailFastOpenAI.consume. The sink is a
 closure over SegmentSender.send with explicit input attribution. A successful
-OneBot receipt is a server acknowledgement, never a client-visible latency proof.
+Transport acceptance does not establish when the recipient saw the message.
 """
 from __future__ import annotations
 
@@ -92,6 +92,14 @@ class StreamReply:
         self._busy = False
         self._blocked = False
         self._owned: set[asyncio.Task] = set()
+        self._stop_requested = False
+        self._producer = None
+
+    def cancel_pending(self):
+        """Stop generation and queued segments; let an issued send settle."""
+        self._stop_requested = True
+        if self._producer is not None and not self._producer.done():
+            self._producer.cancel()
 
     @property
     def pending_tasks(self) -> int:
@@ -132,7 +140,7 @@ class StreamReply:
 
         async def delta(text: str) -> None:
             nonlocal total_characters
-            if not active or not current():
+            if self._stop_requested or not active or not current():
                 raise ReplyStopped('stale_delta')
             if not isinstance(text, str):
                 raise ReplyStopped('invalid_delta')
@@ -162,6 +170,7 @@ class StreamReply:
                 result = outcome('stale_before_start')
             else:
                 producer = self._task(produce(delta))
+                self._producer = producer
                 async def generation_watchdog():
                     nonlocal active, generation_expired
                     await asyncio.sleep(max(0.0, start + limits.generation_seconds - loop.time()))
@@ -178,6 +187,9 @@ class StreamReply:
                 winding_down = False
                 while result is None:
                     now = loop.time()
+                    if self._stop_requested:
+                        result = outcome('permission_revoked')
+                        break
                     if not current():
                         result = outcome('stale_attempt_or_epoch')
                         break
@@ -208,8 +220,7 @@ class StreamReply:
                         provider_result = value
                         eof = True
                     if not eof and not winding_down and now >= start + limits.generation_seconds:
-                        # Stop generation at 25s. Only already formed segments
-                        # drain until 30s; no incomplete tail is invented/flushed.
+                        # Drain only already formed segments; never flush an incomplete tail.
                         active = False
                         winding_down = True
                         if producer.cancelling() == 0:

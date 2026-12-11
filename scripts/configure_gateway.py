@@ -1,17 +1,14 @@
-"""Register the neutral QQ receipt gate. Dry-run by default; stop AstrBot before --apply."""
+"""Shared guarded configuration writes, backups, and rollback."""
 
 from __future__ import annotations
 
-import argparse
 from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
-import re
 import secrets
 
 PLUGIN = "astrbot_plugin_roleplay_gateway"
-PLATFORM = "qq-sakura"
 PLUGIN_FILE = f"astrbot/config/{PLUGIN}_config.json"
 
 
@@ -28,82 +25,6 @@ def checked_path(root: Path, relative: str) -> Path:
 
 def read_optional(path: Path) -> bytes | None:
     return path.read_bytes() if path.exists() else None
-
-
-def account_list(value: object) -> list[str]:
-    if (not isinstance(value, list) or not value
-            or any(not isinstance(item, str) or not re.fullmatch(r"[1-9][0-9]{4,11}", item) for item in value)
-            or len(set(value)) != len(value)):
-        raise ConfigurationError("invalid_account_list")
-    return value
-
-
-def make_plan(root: Path) -> dict:
-    root = root.resolve()
-    runtime = checked_path(root, "runtime")
-    if not runtime.is_dir():
-        raise ConfigurationError("runtime_required")
-    inputs_path = checked_path(root, "config/connection-inputs.local.json")
-    inputs_before = inputs_path.read_bytes()
-    inputs = json.loads(inputs_before.decode("utf-8-sig"))
-    qq = inputs["qq"]
-    admins = account_list(qq["admin_account_ids"])
-    private = account_list(qq["private_contact_allowlist"])
-    groups = account_list(qq["test_group_ids"])
-    bot = qq["bot_account_id"]
-    if not isinstance(bot, str) or not re.fullmatch(r"[1-9][0-9]{4,11}", bot):
-        raise ConfigurationError("invalid_bot_account")
-    if bot in admins or bot in private:
-        raise ConfigurationError("bot_account_conflict")
-    config_path = checked_path(runtime, "astrbot/cmd_config.json")
-    plugin_path = checked_path(runtime, PLUGIN_FILE)
-    config_before = config_path.read_bytes()
-    config = json.loads(config_before.decode("utf-8-sig"))
-    if config.get("provider_settings", {}).get("enable") is not False:
-        raise ConfigurationError("native_provider_must_be_disabled")
-    platforms = [item for item in config.get("platform", []) if item.get("id") == PLATFORM]
-    if (len(platforms) != 1 or platforms[0].get("type") != "aiocqhttp"
-            or platforms[0].get("enable") is not True):
-        raise ConfigurationError("platform_mismatch")
-    if set(account_list(config.get("admins_id"))) != set(admins):
-        raise ConfigurationError("admin_mismatch")
-    settings = config.get("platform_settings", {})
-    whitelist = [f"{PLATFORM}:GroupMessage:{value}" for value in groups]
-    whitelist += [f"{PLATFORM}:FriendMessage:{value}" for value in private]
-    actual = settings.get("id_whitelist")
-    if (settings.get("enable_id_white_list") is not True or not isinstance(actual, list)
-            or set(actual) != set(whitelist) or len(actual) != len(whitelist)
-            or settings.get("wl_ignore_admin_on_group", False) is not False
-            or settings.get("wl_ignore_admin_on_friend", False) is not False):
-        raise ConfigurationError("whitelist_mismatch")
-    if config.get("plugin_set") not in ([], [PLUGIN]):
-        raise ConfigurationError("other_plugins_conflict")
-    desired = {"enabled": True, "mode": "neutral_receipt", "platform_id": PLATFORM,
-               "bot_self_id": bot, "admin_private_ids": private, "allowed_group_ids": groups,
-               "wake_names": ["三叶", "佐仓三叶"], "wake_regex": ["^测试唤醒[：:]?"],
-               "send_timeout_seconds": 8}
-    plugin_before = read_optional(plugin_path)
-    if plugin_before is not None:
-        if json.loads(plugin_before.decode("utf-8-sig")) != desired:
-            raise ConfigurationError("existing_gateway_differs_manual_configuration_required")
-        plugin_after = plugin_before
-    else:
-        plugin_after = (json.dumps(desired, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-    rate_limit = settings.setdefault("rate_limit", {})
-    if not isinstance(rate_limit, dict):
-        raise ConfigurationError("invalid_rate_limit_settings")
-    # ALL-event filtering runs after the native rate limiter; let the gate decide eligibility.
-    rate_changed = type(rate_limit.get("count")) is not int or rate_limit.get("count") != 0
-    changed = (config.get("plugin_set") != [PLUGIN]
-               or config.get("disable_builtin_commands") is not True or rate_changed)
-    rate_limit["count"] = 0
-    config["plugin_set"] = [PLUGIN]
-    config["disable_builtin_commands"] = True
-    config_after = ((json.dumps(config, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-                    if changed else config_before)
-    return {"root": root, "runtime": runtime, "read_only_guards": {inputs_path: inputs_before},
-            "files": [(plugin_path, plugin_before, plugin_after),
-                                           (config_path, config_before, config_after)]}
 
 
 def atomic_replace(path: Path, data: bytes, expected: bytes | None) -> None:
@@ -239,32 +160,3 @@ def apply_plan(plan: dict) -> str:
         return "applied"
     finally:
         lock.unlink(missing_ok=True)
-
-
-def execute(root: Path, *, apply: bool = False) -> dict:
-    plan = make_plan(root)
-    changes = any(before != after for _, before, after in plan["files"])
-    status = apply_plan(plan) if apply else ("dry_run" if changes else "already_configured")
-    return {"status": status, "plugin": PLUGIN, "mode": "neutral_receipt",
-            "native_provider_enabled": False}
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
-    parser.add_argument("--apply", action="store_true")
-    args = parser.parse_args()
-    try:
-        result = execute(args.root, apply=args.apply)
-    except Exception as exc:
-        result = {"status": "failed", "error_type": type(exc).__name__}
-        if isinstance(exc, ConfigurationError):
-            result["error_code"] = str(exc)
-        print(json.dumps(result, ensure_ascii=False))
-        return 1
-    print(json.dumps(result, ensure_ascii=False))
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

@@ -50,7 +50,7 @@ class FeatureTests(unittest.IsolatedAsyncioTestCase):
         async def consume(adapter, parts, callback):
             self.parts.append(parts)
             await callback('记得起来活动一下。')
-        self.service = Obj(settings=Obj(allowed_group_ids={'123@chatroom'}, admin_private_ids=set(), platform_id='native'),
+        self.service = Obj(settings=Obj(allowed_group_ids={'123@chatroom'}, allowed_private_ids=set(), admin_private_ids=set(), platform_id='native'),
             _closing=False, blocked=False, persona=PersonaSnapshot('test-role', 'revision', '朋友', '友善的测试人设'), memory=self.memory,
             _lease_adapter=lambda:self.adapter, _consume_reply=consume, _available=[], _block=lambda reason:None)
         self.server = Obj(send_scheduled=AsyncMock(), _connection=Obj(closed=False, scheduled=True))
@@ -80,6 +80,20 @@ class FeatureTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, 'revision_conflict'):
             await self.features.manage({'action':'worldbook','revision':0,'personaId':'test-role','entries':[]})
         self.assertEqual(self.features.worlds('test-role'), [entry()])
+
+    async def test_pending_offline_edits_do_not_consume_or_send_due_tasks(self):
+        await self.manage('save_task', task=self.spec())
+        await self.manage('scheduler', enabled=True)
+        self.now += 25
+        prior = self.features.state['tasks'][0]['nextRun']
+        self.plugin._console_pending = lambda: True
+        await self.features.run_due()
+        self.server.send_scheduled.assert_not_awaited()
+        self.assertEqual(self.features.state['tasks'][0]['nextRun'], prior)
+        self.assertEqual(self.features.state['runs'], [])
+        self.plugin._console_pending = lambda: False
+        await self.features.run_due()
+        self.server.send_scheduled.assert_awaited_once()
 
     async def test_fixed_timer_sends_once_and_survives_restart(self):
         await self.manage('save_task', task=self.spec())
@@ -154,7 +168,7 @@ class FeatureTests(unittest.IsolatedAsyncioTestCase):
         self.server.send_scheduled.assert_not_awaited()
 
     async def test_disk_error_rolls_back_worldbook_memory(self):
-        with patch('plugins.astrbot_plugin_roleplay_gateway.console_admin.atomic_json', side_effect=OSError()):
+        with patch('plugins.astrbot_plugin_roleplay_gateway.storage.atomic_json', side_effect=OSError()):
             with self.assertRaises(OSError):
                 await self.manage('worldbook', personaId='test-role', entries=[entry()])
         self.assertEqual(self.features.worlds('test-role'), [])
@@ -170,11 +184,11 @@ class ScheduledHostTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
-        settings = BridgeSettings(True, 'wxid_test', '123@chatroom', 'a'*64)
+        settings = BridgeSettings(True, 'wxid_test', '123@chatroom', 'a'*64, private_peer='wxid_fixture')
         self.journal = BridgeJournal(self.root/'normal.sqlite3')
         self.core = BridgeCore(settings, self.journal, '1'*32)
         self.bridge = ScheduledBridge(self.core, self.root/'scheduled.sqlite3')
-        self.frame = dict(type='scheduled_send',session='1'*32,request_id='2'*32,task_id='3'*32,room='123@chatroom',text='休息一下',expires_at=1008.0)
+        self.frame = dict(type='scheduled_send',session='1'*32,request_id='2'*32,task_id='3'*32,room='wxid_fixture',text='休息一下',expires_at=1008.0)
 
     def tearDown(self):
         self.bridge.close()

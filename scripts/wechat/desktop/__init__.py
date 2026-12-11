@@ -1,0 +1,1 @@
+"""Wechat desktop support modules."""

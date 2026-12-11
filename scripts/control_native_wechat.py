@@ -10,7 +10,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.wechat_native_bridge import DATA, single_bridge
-from scripts.wechat_native_bridge_core import BridgeError
+from scripts.wechat.native.bridge_core import BridgeError
 
 
 def status():

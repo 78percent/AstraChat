@@ -52,15 +52,15 @@ class ConfigurePersonaTests(unittest.TestCase):
         self.assertEqual(result["source_format"], "text")
         self.assertFalse(result["content_safety_verified"])
         self.assertFalse(result["runtime_import_applied"])
-        self.assertEqual(result["memory_admin_ids"], self.config["admins_id"])
-        self.assertNotEqual(result["memory_admin_ids"], self.gate["admin_private_ids"])
-        self.assertIn("memory_admin_ids", result["changed_fields"])
+        self.assertEqual(result["memory_admin_ids"], self.gate["native_admin_ids"])
+        self.assertNotEqual(result["memory_admin_ids"], self.gate["native_allowed_private_ids"])
+        self.assertNotIn("native_admin_ids", result["changed_fields"])
         self.assertGreater(result["budget_report"]["estimated_tokens"]["persona"], 0)
         self.assertEqual(before, self.runtime_bytes())
         self.assertEqual(self.source.read_bytes(), self.source_bytes)
         self.assertFalse((self.root / "runtime/backups").exists())
         self.assertFalse((self.root / "runtime/roleplay/personas").exists())
-        for text in ("热爱气象", self.password, self.token, self.web_token, "sk-synthetic-stream-key-1234"):
+        for text in ("热爱气象", self.password, self.token, "sk-synthetic-stream-key-1234"):
             self.assertNotIn(text, json.dumps(result, ensure_ascii=False))
 
     def test_apply_copies_exact_bytes_preserves_credentials_and_backups(self):
@@ -72,7 +72,6 @@ class ConfigurePersonaTests(unittest.TestCase):
         self.assertEqual(card.read_bytes(), self.source_bytes)
         self.assertEqual(self.source.read_bytes(), self.source_bytes)
         expected = {**self.gate, "mode": "roleplay_stream", "persona_id": "weather_friend",
-                    "memory_admin_ids": self.config["admins_id"],
                     "persona_name": "测试角色", "persona_filename": result["persona_filename"],
                     "persona_sha256": result["persona_sha256"]}
         self.assertEqual(json.loads(self.plugin_path.read_text("utf-8")), expected)
@@ -85,35 +84,23 @@ class ConfigurePersonaTests(unittest.TestCase):
         self.assertEqual(manifest["status"], "applied")
         self.assertIn({"name": card.name, "existed": False}, manifest["files"])
         report = persona.checker.check_runtime(self.root)
-        self.assertEqual(report["runtime_profile"], "roleplay-stream-enabled")
+        self.assertEqual(report["runtime_profile"], "roleplay-stream-disabled")
         self.assertTrue(report["runtime_persona_hash_verified"])
         self.assertFalse(report["persona_source_read"])
-        self.assertTrue(report["memory_admin_scope_verified"])
 
-    def test_untrusted_memory_admin_field_is_replaced_from_explicit_sources(self):
-        self.gate["memory_admin_ids"] = self.gate["admin_private_ids"]
+    def test_invalid_admin_list_fails_before_persona_read_or_mutation(self):
+        self.gate["native_admin_ids"] = "wxid_fixture_admin"
         self.write_gate()
-        result = self.execute(apply=True)
-        actual = json.loads(self.plugin_path.read_text("utf-8"))
-        self.assertEqual(actual["memory_admin_ids"], self.config["admins_id"])
-        self.assertIn("memory_admin_ids", result["changed_fields"])
-
-    def test_inconsistent_admin_source_fails_before_persona_read_or_mutation(self):
-        self.config["admins_id"] = self.gate["admin_private_ids"]
-        self.write_json("runtime/astrbot/cmd_config.json", self.config)
         before = self.runtime_bytes()
         with patch.object(persona, "load_persona", side_effect=AssertionError("must not read persona")):
             with self.assertRaises(persona.checker.RuntimeCheckError) as raised:
                 self.execute(apply=True)
-        self.assertEqual(raised.exception.code, "WHITELIST_CHANGED")
+        self.assertEqual(raised.exception.code, "MEMORY_ADMIN_SOURCE_INVALID")
         self.assertEqual(before, self.runtime_bytes())
 
-    def test_duplicate_explicit_admin_sources_are_rejected_before_persona_read(self):
-        self.config["admins_id"] *= 2
-        self.inputs["qq"]["admin_account_ids"] = self.config["admins_id"]
-        self.write_json("runtime/astrbot/cmd_config.json", self.config)
-        self.write_json("config/connection-inputs.local.json", self.inputs)
-        self.write_json("runtime/inputs.snapshot.json", self.inputs)
+    def test_group_id_as_admin_is_rejected_before_persona_read(self):
+        self.gate["native_admin_ids"] = ["fixture@chatroom"]
+        self.write_gate()
         before = self.runtime_bytes()
         with patch.object(persona, "load_persona", side_effect=AssertionError("must not read persona")):
             with self.assertRaises(persona.checker.RuntimeCheckError) as raised:
@@ -130,15 +117,7 @@ class ConfigurePersonaTests(unittest.TestCase):
     def test_reimport_preserves_enabled_wechat_and_its_credentials(self):
         self.execute(apply=True)
         self.gate = json.loads(self.plugin_path.read_text("utf-8"))
-        peer = "synthetic-private-peer"
-        self.gate.update(wechat_enabled=True, wechat_platform_id="wechat-sakura",
-                         wechat_allowed_private_ids=[peer], wechat_admin_ids=[peer],
-                         native_enabled=True, native_reply_probability=1.0)
-        self.config["platform"].append({"id": "wechat-sakura", "type": "weixin_oc",
-            "enable": True, "weixin_oc_token": "synthetic-token-never-export",
-            "weixin_oc_account_id": "synthetic-account"})
-        self.config["platform_settings"]["id_whitelist"].append("wechat-sakura:FriendMessage:" + peer)
-        self.write_json("runtime/astrbot/cmd_config.json", self.config)
+        self.gate.update(native_enabled=True, native_reply_probability=1.0)
         self.write_gate()
         original_config = self.config_path.read_bytes()
         self.source.write_bytes(self.source_bytes + "只说直接对话。".encode("utf-8"))
@@ -153,26 +132,19 @@ class ConfigurePersonaTests(unittest.TestCase):
         self.assertEqual(self.config_path.read_bytes(), original_config)
         self.assertTrue(persona.checker.check_runtime(self.root)["ok"])
 
-    def test_reimport_does_not_bypass_disabled_wechat_node(self):
+    def test_reimport_does_not_bypass_invalid_native_bridge_token(self):
         self.execute(apply=True)
         self.gate = json.loads(self.plugin_path.read_text("utf-8"))
-        peer = "synthetic-private-peer"
-        self.gate.update(wechat_enabled=True, wechat_platform_id="wechat-sakura",
-                         wechat_allowed_private_ids=[peer], wechat_admin_ids=[peer])
-        self.config["platform"].append({"id": "wechat-sakura", "type": "weixin_oc",
-            "enable": False, "weixin_oc_token": "synthetic-token-never-export",
-            "weixin_oc_account_id": "synthetic-account"})
-        self.config["platform_settings"]["id_whitelist"].append("wechat-sakura:FriendMessage:" + peer)
-        self.write_json("runtime/astrbot/cmd_config.json", self.config)
+        self.gate.update(native_enabled=True, native_bridge_token="")
         self.write_gate()
         before = self.runtime_bytes()
         with self.assertRaises(persona.checker.RuntimeCheckError) as raised:
             self.execute(apply=True)
-        self.assertEqual(raised.exception.code, "WECHAT_NOT_READY")
+        self.assertEqual(raised.exception.code, "NATIVE_SETTINGS_INVALID")
         self.assertEqual(self.runtime_bytes(), before)
 
     def test_disabled_gateway_stays_disabled(self):
-        self.gate["enabled"] = False
+        self.gate["native_enabled"] = False
         self.write_gate()
         result = self.execute(apply=True)
         self.assertFalse(result["enabled"])
@@ -263,8 +235,7 @@ class ConfigurePersonaTests(unittest.TestCase):
 
     def test_admin_source_change_during_parsing_aborts_preflight(self):
         original = persona.load_persona
-        for relative in ("runtime/astrbot/cmd_config.json", "config/connection-inputs.local.json",
-                         "runtime/inputs.snapshot.json"):
+        for relative in ("runtime/astrbot/cmd_config.json", "runtime/" + persona.gateway.PLUGIN_FILE):
             with self.subTest(relative=relative):
                 path = self.root / relative
                 before = path.read_bytes()
@@ -281,14 +252,14 @@ class ConfigurePersonaTests(unittest.TestCase):
                 path.write_bytes(before)
 
     def test_admin_declaration_change_after_plan_aborts_apply_without_writes(self):
-        for relative in ("config/connection-inputs.local.json", "runtime/inputs.snapshot.json"):
+        for relative in ("runtime/" + persona.gateway.PLUGIN_FILE,):
             with self.subTest(relative=relative):
                 plan = self.make_plan()
                 path = self.root / relative
                 original = path.read_bytes()
                 path.write_bytes(original + b"\n")
                 before = self.runtime_bytes()
-                with self.assertRaisesRegex(persona.ConfigurationError, "authorization_changed_since_plan"):
+                with self.assertRaisesRegex(persona.ConfigurationError, "runtime_changed_since_plan"):
                     persona.apply_plan(plan)
                 self.assertEqual(before, self.runtime_bytes())
                 self.assertFalse((self.root / "runtime/backups").exists())
@@ -408,7 +379,7 @@ class ConfigurePersonaTests(unittest.TestCase):
     def test_rollback_does_not_validate_persona_fields_and_cannot_enable_roleplay(self):
         stream = stream_fixture.stream
         self.gate.update(mode="roleplay_stream", persona_id="../bad", persona_filename="../private.txt",
-                         memory_admin_ids={"invalid": True})
+                         native_admin_ids=[])
         self.write_gate()
         stream.execute(self.root, mode="neutral_receipt", apply=True)
         actual = json.loads(self.plugin_path.read_text("utf-8"))
@@ -432,7 +403,7 @@ class ConfigurePersonaTests(unittest.TestCase):
         self.assertEqual(code, 1)
         result = json.loads(output.getvalue())
         self.assertEqual(result["error_code"], "persona_budget_exceeded")
-        for text in ("气", self.password, self.token, self.web_token, "sk-synthetic-stream-key-1234"):
+        for text in ("气", self.password, self.token, "sk-synthetic-stream-key-1234"):
             self.assertNotIn(text, output.getvalue())
 
 

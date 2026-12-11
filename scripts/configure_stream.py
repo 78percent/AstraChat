@@ -2,7 +2,7 @@
 
 Stop AstrBot before --apply. This tool changes only mode/provider_id in the
 existing gateway JSON, with backups and compare-before-replace guards. It does
-not start Docker, log into QQ, call a model, bind a persona or replace secrets.
+not start Docker, log into WeChat, call a model, bind a persona or replace secrets.
 """
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def make_plan(root: Path, mode: str = "neutral_stream") -> dict:
     before = {path: path.read_bytes() for path in (plugin_path, config_path, env_path)}
     current = checker.read_json(root, "runtime/" + gateway.PLUGIN_FILE)
     config = checker.read_json(root, "runtime/astrbot/cmd_config.json")
-    if config.get("plugin_set") != [gateway.PLUGIN]:
+    if config.get("plugin_set") not in ([], [gateway.PLUGIN]):
         raise ConfigurationError("existing_reviewed_gateway_required")
     if current.get("mode") not in (*MODES, checker.ROLEPLAY_MODE):
         raise ConfigurationError("existing_gateway_mode_unsupported")
@@ -59,7 +59,7 @@ def make_plan(root: Path, mode: str = "neutral_stream") -> dict:
     changed = current != desired
     after = ((json.dumps(desired, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
              if changed else before[plugin_path])
-    return {"runtime": runtime, "mode": mode, "enabled": desired["enabled"],
+    return {"runtime": runtime, "mode": mode, "enabled": desired.get("native_enabled", False),
             "changed_fields": [field for field in ("mode", "provider_id") if current.get(field) != desired.get(field)],
             "files": [(plugin_path, before[plugin_path], after),
                       (config_path, before[config_path], before[config_path]),
@@ -79,7 +79,7 @@ def execute(root: Path, *, mode: str = "neutral_stream", apply: bool = False) ->
             "enabled": plan["enabled"], "provider_id": PROVIDER_ID,
             "changed_fields": plan["changed_fields"],
             "native_provider_enabled": False, "persona_binding_changed": False,
-            "credentials_changed": False, "qq_login_verified": False,
+            "credentials_changed": False, "wechat_login_verified": False,
             "astrbot_must_be_stopped_before_apply": True}
 
 

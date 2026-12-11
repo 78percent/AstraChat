@@ -38,3 +38,11 @@ dist/
 !/THIRD_PARTY.md
 /console-ui/REFERENCE.md
 /plugins/astrbot_plugin_roleplay_gateway/STORAGE-EVIDENCE.md
+
+# Private project notes and local persona sources
+/docs/
+*.md
+/config/personas/
+/personas/*
+!/personas/example.txt
+/.superpowers/

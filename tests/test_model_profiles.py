@@ -179,6 +179,9 @@ class SwitchTests(unittest.IsolatedAsyncioTestCase):
         result = await f.admin.execute(self.request('kouri'))
         self.assertEqual(result['modelProfiles']['active'], 'kouri')
         self.assertEqual(f.provider.get_model(), 'deepseek-flash')
+        self.assertEqual((f.service.limits.first_receipt_seconds,
+                          f.service.limits.generation_seconds,
+                          f.service.limits.total_seconds), (120, 150, 180))
         self.assertEqual(f.service._available, [])
         on_disk = json.loads(f.path.read_text(encoding='utf-8'))
         self.assertEqual(profiles.selected(on_disk), 'kouri')
@@ -187,15 +190,14 @@ class SwitchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(profiles.profile_models(f.config)['kouri'], 'gemini-4-argon')
         self.assertEqual(f.service.persona.persona_id, 'test-role')
 
-    async def test_failed_probe_leaves_disk_active_model_and_pools_untouched(self):
+    async def test_save_does_not_probe_even_when_network_test_would_fail(self):
         f = self.fixture
-        before = f.path.read_bytes()
         self.router.probe.side_effect = ValueError('model_auth_failed')
-        with self.assertRaisesRegex(ValueError, 'model_auth_failed'):
-            await f.admin.execute(self.request('kouri'))
-        self.assertEqual(f.path.read_bytes(), before)
-        self.assertEqual(profiles.selected(f.config), 'deepseek')
-        self.assertEqual(len(f.service._available), 1)
+        result = await f.admin.execute(self.request('kouri'))
+        self.router.probe.assert_not_called()
+        self.assertEqual(result['modelProfiles']['active'], 'kouri')
+        self.assertEqual(profiles.selected(json.loads(f.path.read_text(encoding='utf-8'))), 'kouri')
+        self.assertEqual(len(f.service._available), 0)
         self.assertFalse(f.plugin._console_busy)
 
     async def test_failed_write_restores_active_profile_and_model(self):

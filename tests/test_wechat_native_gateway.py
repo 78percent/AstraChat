@@ -29,7 +29,7 @@ def configuration(**changes):
     return {
         "enabled": True, "platform_id": "fixture-native", "bot_self_id": "wxid_bot",
         "admin_private_ids": [], "allowed_group_ids": ["200@chatroom", "201@chatroom"],
-        "memory_admin_ids": ["wxid_admin"], "wake_names": ["三叶"],
+        "memory_admin_ids": ["wxid_admin"], "wake_names": ["小鲸鱼"],
         "mode": "roleplay_stream", "persona_id": "neutral-guide",
         "persona_name": "中性向导", "persona_filename": "neutral.txt",
         "persona_sha256": "a" * 64, **changes,
@@ -42,7 +42,7 @@ def settings(**changes):
 
 def event(incoming="1", **changes):
     return replace(Envelope("fixture-native", "wxid_bot", "wxid_member", incoming,
-                            "group", group_id="200@chatroom", text="三叶你好",
+                            "group", group_id="200@chatroom", text="小鲸鱼你好",
                             mentions=("wxid_bot",)), **changes)
 
 
@@ -70,10 +70,8 @@ class NativeIdentityTests(unittest.TestCase):
                       "1\n", "１", 1.0, 2**64, str(2**64), "msg:1"):
             with self.subTest(value=value):
                 self.assertIsNone(incoming_message_id(value, "wechat_native"))
-        self.assertEqual(incoming_message_id(" 001 ", "onebot"), "1")
-        self.assertEqual(incoming_message_id("msg:0001", "weixin"), "msg:0001")
 
-    def test_native_configuration_binds_one_private_peer_and_is_separate_from_clawbot(self):
+    def test_native_configuration_preserves_identity_and_permissions(self):
         configured = settings()
         self.assertEqual(configured.id_kind, "wechat_native")
         self.assertNotEqual(configured.bot_self_id, configured.platform_id)
@@ -90,23 +88,6 @@ class NativeIdentityTests(unittest.TestCase):
         ):
             with self.subTest(change=change), self.assertRaises(ConfigurationError):
                 settings(**change)
-        with self.assertRaises(ConfigurationError):
-            GateSettings.from_mapping(configuration())
-        with self.assertRaisesRegex(ConfigurationError, "weixin_private_only"):
-            GateSettings.from_mapping({"platform_id": "clawbot", "bot_self_id": "clawbot",
-                                       "allowed_group_ids": ["200@chatroom"]}, id_kind="weixin")
-        with self.assertRaisesRegex(ConfigurationError, "invalid_weixin_self_id"):
-            GateSettings.from_mapping({"platform_id": "clawbot", "bot_self_id": "wxid_bot"},
-                                      id_kind="weixin")
-
-    def test_config_cannot_change_protocol_or_other_platform_pacing(self):
-        native = settings(reply_pacing={"enabled": True, "probability": 1.0})
-        qq = GateSettings.from_mapping({"enabled": True, "platform_id": "qq", "bot_self_id": "900",
-                                       "id_kind": "wechat_native",
-                                       "reply_pacing": {"enabled": True, "probability": .6}})
-        self.assertEqual(native.reply_pacing.probability, 1.0)
-        self.assertEqual(qq.id_kind, "onebot")
-        self.assertEqual(qq.reply_pacing.probability, .6)
 
     def test_native_receipt_requires_verified_marker_and_never_fabricates_id(self):
         class DerivedAcceptance(ApiAccepted):
@@ -116,8 +97,6 @@ class NativeIdentityTests(unittest.TestCase):
                        {"status": "NATIVE_COMPLETED"}, DerivedAcceptance()):
             with self.subTest(result=result):
                 self.assertEqual(send_evidence(result, "wechat_native"), ("UNKNOWN", None))
-        self.assertEqual(send_evidence(ApiAccepted(), "onebot"), ("UNKNOWN", None))
-        self.assertEqual(send_evidence({"message_id": "123"}, "onebot"), ("SENT", "123"))
 
     def test_eligible_only_accepts_real_group_members_in_bound_rooms(self):
         configured = settings()
@@ -230,8 +209,8 @@ class NativeMemoryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.outputs), 1)
 
     async def test_group_members_share_history_but_other_rooms_and_platforms_do_not(self):
-        first = event(text="三叶，群内代号是青柚灯塔。")
-        second = event("2", sender_id="wxid_other", text="三叶，刚才群内代号是什么？")
+        first = event(text="小鲸鱼，群内代号是青柚灯塔。")
+        second = event("2", sender_id="wxid_other", text="小鲸鱼，刚才群内代号是什么？")
         self.assertEqual(self.service.namespace(first), self.service.namespace(second))
         await self.dispatch(first)
         await self.dispatch(second)
@@ -239,7 +218,7 @@ class NativeMemoryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         snapshot = await self.memory.snapshot(self.service.namespace(first))
         self.assertEqual([turn.inputs[0].sender_id for turn in snapshot.turns],
                          ["wxid_member", "wxid_other"])
-        await self.dispatch(event("3", group_id="201@chatroom", text="三叶，另一个群说过什么？"))
+        await self.dispatch(event("3", group_id="201@chatroom", text="小鲸鱼，另一个群说过什么？"))
         self.assertNotIn("青柚灯塔", json.dumps(self.payload(), ensure_ascii=False))
         for platform, kind, peer in (("qq", "group", "200@chatroom"),
                                      ("clawbot", "private", "wxid_member"),
@@ -271,7 +250,7 @@ class NativeMemoryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.backend.calls, [])
 
     async def test_command_and_chat_reject_bad_members_private_events_and_invalid_message_ids(self):
-        for text in ("三叶你好", "/记忆 查看"):
+        for text in ("小鲸鱼你好", "/记忆 查看"):
             for change in ({"sender_id": "gh_public"}, {"sender_id": "bad:member"},
                            {"kind": "private", "group_id": None}, {"group_id": "202@chatroom"}):
                 self.assertEqual(await self.dispatch(event(text=text, **change)), "IGNORED")

@@ -1,6 +1,6 @@
 """Bounded read-only lookup; never receives persona or conversation history.
 
-Search is injected from AstrBot's built-in tool. Public HTTP uses only fixed
+Search is injected by a query-only adapter. Public HTTP here uses only fixed
 Open-Meteo/GitHub endpoints, no redirects or arbitrary-page downloader.
 """
 from __future__ import annotations
@@ -24,6 +24,20 @@ MAX_HTTP_BYTES = 512 * 1024
 MAX_REFERENCE_CHARACTERS = 4800
 _HOSTS = frozenset({'api.github.com', 'api.open-meteo.com', 'geocoding-api.open-meteo.com'})
 _SECRET = re.compile(r'\b(?:sk-|tvly-)[A-Za-z0-9_-]{12,}|\bBearer\s+\S{12,}|(?:api[_-]?key|access[_-]?token|password|密码)\s*[=:：]\s*\S+', re.I)
+_SEARCH_CAPABILITY_DENIAL = re.compile(
+    r'(?:(?:抱歉|很抱歉|不好意思|对不起|sorry)[，,！!。.:：\s]*)?'
+    r'(?:(?:我|本模型|当前模型|该模型|当前环境|本服务)(?:这儿|这里|这边|目前|当前|暂时|现在|本身)?'
+    r'(?:无法|不能|不支持|没有|不具备|未(?:开启|启用|接入))'
+    r'(?:直接|进行|实时|主动|使用|访问|执行|可用的|任何|获取|查询|浏览)*'
+    r'(?:联网|上网|网络搜索|网络检索|互联网|搜索工具|网页|外部网站|实时(?:信息|数据)|最新(?:信息|数据))'
+    r'|(?:无法|不支持)(?:实时|直接)?(?:联网搜索|联网查询|浏览互联网|访问互联网)'
+    r"|I (?:cannot|can['’]t|am unable to|(?:do not|don['’]t) have (?:real.time )?access to) "
+    r"(?:directly |currently )?"
+    r"(?:(?:browse|access|search) )?(?:the )?(?:web|internet|real.time (?:data|information))\b)"
+    r'(?:搜索|检索|查询|浏览网页)?(?:的?(?:功能|能力|权限|工具))?(?=$|[。，、！!.,，\s])', re.I)
+_NO_RESULTS = re.compile(
+    r'^(?:抱歉[，,。 ]*)?(?:[未没](?:有)?(?:查到|搜到|找到|检索到)|未发现)'
+    r'[^。！？\n]{0,80}(?:[。！.!]|$)|^(?:No (?:relevant |search )?results(?: found)?)[.!\s]*$', re.I)
 
 
 @dataclass(frozen=True)
@@ -31,6 +45,8 @@ class LookupSettings:
     enabled: bool = False
     timeout_seconds: float = 6.0
     max_sources: int = 3
+    search_timeout_seconds: float = 120.0
+    github_timeout_seconds: float = 30.0
 
     def __post_init__(self):
         if type(self.enabled) is not bool:
@@ -38,8 +54,19 @@ class LookupSettings:
         if (isinstance(self.timeout_seconds, bool) or not isinstance(self.timeout_seconds, (int, float))
                 or not math.isfinite(self.timeout_seconds) or not .1 <= self.timeout_seconds <= 8):
             raise ValueError('invalid_lookup_timeout')
+        if (isinstance(self.search_timeout_seconds, bool) or not isinstance(self.search_timeout_seconds, (int, float))
+                or not math.isfinite(self.search_timeout_seconds) or not .1 <= self.search_timeout_seconds <= 120):
+            raise ValueError('invalid_search_lookup_timeout')
         if type(self.max_sources) is not int or not 1 <= self.max_sources <= 3:
             raise ValueError('invalid_lookup_max_sources')
+        if (isinstance(self.github_timeout_seconds, bool) or not isinstance(self.github_timeout_seconds, (int, float))
+                or not math.isfinite(self.github_timeout_seconds) or not .1 <= self.github_timeout_seconds <= 45):
+            raise ValueError('invalid_github_lookup_timeout')
+
+    def timeout_for(self, plan: LookupPlan) -> float:
+        if plan.kind == 'search':
+            return self.search_timeout_seconds
+        return self.github_timeout_seconds if plan.kind in {'github_repo', 'github_search'} else self.timeout_seconds
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any] | None = None):
@@ -87,6 +114,18 @@ class LookupSource:
 
 
 @dataclass(frozen=True)
+class ChatSearchResponse:
+    """Chat content and provider annotations; plain text is never a source."""
+    content: str
+    annotations: tuple[Any, ...] = ()
+    citations: tuple[Any, ...] = ()
+
+
+class SearchUnavailable(RuntimeError):
+    """Adapter failures carry static reason codes, never upstream text or keys."""
+
+
+@dataclass(frozen=True)
 class LookupResult:
     status: str
     sources: tuple[LookupSource, ...] = ()
@@ -124,7 +163,7 @@ class OnlineLookupService:
             raise ValueError('invalid_lookup_service')
         self.settings, self.search = settings, search
         self._session_factory = session_factory
-        self._cache: OrderedDict[tuple[str, LookupPlan], tuple[float, LookupResult]] = OrderedDict()
+        self._cache: OrderedDict[tuple[str, LookupPlan, tuple[str, ...]], tuple[float, LookupResult]] = OrderedDict()
         self._jobs: set[asyncio.Task] = set()
         self._closed = self._blocked = False
 
@@ -149,7 +188,7 @@ class OnlineLookupService:
             return False
         return True
 
-    async def lookup(self, plan: LookupPlan, *, namespace: str, timeout_seconds: float) -> LookupResult:
+    async def lookup(self, plan: LookupPlan, *, namespace: str, timeout_seconds: float, refresh=False) -> LookupResult:
         if not self.settings.enabled:
             return LookupResult('disabled', reason='lookup_disabled')
         if not self.reusable:
@@ -165,16 +204,35 @@ class OnlineLookupService:
             return LookupResult('knowledge', reason='no_live_lookup_needed')
         if _SECRET.search(plan.query) or _SECRET.search(plan.city):
             return LookupResult('error', reason='query_contains_credentials')
-        if plan.kind in {'search','github_search'} and not 1 <= len(plan.query.strip()) <= 128:
-            return LookupResult('error', reason='query_length_invalid')
-        key = (namespace, plan)
+        query_limit = 2000 if plan.kind == 'search' else 128
+        if plan.kind in {'search','github_search'} and not 1 <= len(plan.query.strip()) <= query_limit:
+            return LookupResult('error', reason='github_query_length_invalid' if plan.kind == 'github_search' else 'query_length_invalid')
+        budget = min(self.settings.timeout_for(plan), timeout_seconds)
+        deadline = time.monotonic() + budget
+        search, search_scope = self.search, ()
+        if plan.kind == 'search':
+            try:
+                prepare = getattr(search, 'prepare', None)
+                if callable(prepare):
+                    # Freeze model/key revision for both this call and its cache
+                    # identity. Weather/GitHub never read search credentials.
+                    search = prepare()
+                    search_scope = search.cache_scope
+            except SearchUnavailable as error:
+                return LookupResult('error', reason=str(error))
+            except Exception:
+                return LookupResult('error', reason='search_unavailable')
+        budget = deadline - time.monotonic()
+        if budget <= 0:
+            return LookupResult('error', reason='lookup_timeout')
+        key = (namespace, plan, search_scope)
         cached = self._cache.get(key)
-        if cached and cached[0] > time.monotonic():
+        if cached and not refresh and cached[0] > time.monotonic():
             self._cache.move_to_end(key)
             return replace(cached[1], cached=True)
         if cached:
             del self._cache[key]
-        task = asyncio.create_task(self._perform(plan), name='bounded-online-lookup')
+        task = asyncio.create_task(self._perform(plan, budget, search=search), name='bounded-online-lookup')
         self._jobs.add(task)
         def finished(done):
             self._jobs.discard(done)
@@ -182,7 +240,7 @@ class OnlineLookupService:
                 done.exception()
         task.add_done_callback(finished)
         try:
-            done, _ = await asyncio.wait({task}, timeout=min(self.settings.timeout_seconds, timeout_seconds))
+            done, _ = await asyncio.wait({task}, timeout=budget)
             if not done:
                 settled = await self._settle(task)
                 return LookupResult('error', reason='lookup_timeout' if settled else 'lookup_cleanup_unsettled')
@@ -196,7 +254,9 @@ class OnlineLookupService:
             except asyncio.CancelledError:
                 self._blocked = True
             raise
-        except _LookupFailure as error:
+        except (_LookupFailure, SearchUnavailable) as error:
+            if str(error) == 'search_endpoint_refused':
+                return LookupResult('denied', reason='search_endpoint_refused')
             result = LookupResult('error', reason=str(error))
         except Exception:
             result = LookupResult('error', reason='lookup_failed')
@@ -208,11 +268,11 @@ class OnlineLookupService:
                 self._cache.popitem(last=False)
         return result
 
-    def _session(self):
+    def _session(self, timeout_seconds):
         if self._session_factory is not None:
             return self._session_factory()
         import aiohttp
-        return aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=self.settings.timeout_seconds),
+        return aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout_seconds),
                                      trust_env=False)
 
     async def _json(self, session, url, *, params=None, optional=False):
@@ -243,9 +303,72 @@ class OnlineLookupService:
                 raise _LookupFailure('source_invalid_json')
             return value
 
-    async def _perform(self, plan):
+    def _chat_search_result(self, reply: ChatSearchResponse) -> LookupResult:
+        sources, seen = [], set()
+        source_list = []
+        for annotation in reply.annotations[:20]:
+            if not isinstance(annotation, dict) or annotation.get('type') != 'url_citation':
+                continue
+            citation = annotation.get('url_citation', annotation)
+            if not isinstance(citation, dict):
+                continue
+            url = _public_url(citation.get('url'))
+            start, end = citation.get('start_index'), citation.get('end_index')
+            if not url or url in seen:
+                continue
+            span = (_text(reply.content[start:end], 600) if type(start) is int and type(end) is int
+                    and 0 <= start < end <= len(reply.content) else '')
+            if not span:
+                # Link metadata may still be usable, but do not claim a cited span.
+                source_list.append(citation)
+                continue
+            # This is a cited span of the model's answer, NOT downloaded source
+            # text. Only structured annotations supply source URL identities.
+            sources.append(LookupSource(
+                _text(citation.get('title'), 100) or urlsplit(url).hostname,
+                url, '模型回答的标注片段（非来源原文）：' + span))
+            seen.add(url)
+            if len(sources) == self.settings.max_sources:
+                break
+        # Other Chat backends return source lists rather than character spans.
+        # Only provider metadata supplies link identities, never answer Markdown.
+        annotated = bool(sources)
+        for item in (*source_list, *reply.citations):
+            if len(sources) >= self.settings.max_sources:
+                break
+            row = item if isinstance(item, dict) else {'url': item}
+            url = _public_url(row.get('url'))
+            if not url or url in seen:
+                continue
+            sources.append(LookupSource(_text(row.get('title'), 100) or urlsplit(url).hostname,
+                                        url, _text(row.get('snippet'), 600)))
+            seen.add(url)
+        answer = _text(reply.content, 3200)
+        if not answer and not any(source.excerpt for source in sources):
+            return LookupResult('empty', reason='search_empty_response')
+        if not sources:
+            # Only an opening first-person/service disclosure counts. Quoted
+            # statements in an explanation are not the endpoint's own refusal.
+            if _SEARCH_CAPABILITY_DENIAL.match(answer):
+                return LookupResult('denied', reason='search_capability_denied')
+            if _NO_RESULTS.fullmatch(answer):
+                return LookupResult('empty', reason='no_usable_results')
+        data = json.dumps({
+            'retrieved_at_unix': int(time.time()),
+            'verification': ('provider_url_annotations' if annotated else 'provider_source_list' if sources
+                             else 'unverified_model_answer'),
+            'source_content_downloaded': False,
+            'answer': answer,
+        }, ensure_ascii=False)
+        if sources:
+            return LookupResult('ok', tuple(sources), data=data)
+        return LookupResult('uncited', data=data, reason='search_answer_without_sources')
+
+    async def _perform(self, plan, timeout_seconds, *, search=None):
         if plan.kind == 'search':
-            raw = await self.search(plan.query)
+            raw = await (self.search if search is None else search)(plan.query)
+            if isinstance(raw, ChatSearchResponse):
+                return self._chat_search_result(raw)
             if isinstance(raw, dict):
                 raw = raw.get('results')
             if not isinstance(raw, list):
@@ -266,10 +389,10 @@ class OnlineLookupService:
                     break
             return LookupResult('ok' if sources else 'empty', tuple(sources),
                                 data=json.dumps({'retrieved_at_unix':int(time.time())}), reason='' if sources else 'no_usable_results')
-        async with self._session() as session:
+        async with self._session(timeout_seconds) as session:
             if plan.kind == 'weather':
                 return await self._weather(session, plan)
-            return await self._github(session, plan)
+            return await self._github(session, plan, timeout_seconds)
 
     async def _weather(self, session, plan):
         if not plan.city:
@@ -368,7 +491,7 @@ class OnlineLookupService:
         return (not isinstance(lat,bool) and isinstance(lat,(int,float)) and math.isfinite(lat) and -90 <= lat <= 90
                 and not isinstance(lon,bool) and isinstance(lon,(int,float)) and math.isfinite(lon) and -180 <= lon <= 180)
 
-    async def _github(self, session, plan):
+    async def _github(self, session, plan, timeout_seconds):
         if plan.kind == 'github_search':
             raw = await self._json(session, 'https://api.github.com/search/repositories', params={'q':plan.query,'per_page':self.settings.max_sources})
             items = raw.get('items')
@@ -379,10 +502,20 @@ class OnlineLookupService:
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}',plan.repo) or plan.repo.endswith('/.') or plan.repo.endswith('/..'):
             raise _LookupFailure('github_repository_invalid')
         base = 'https://api.github.com/repos/' + plan.repo
+        unavailable = {}
+        async def optional(path, name, limit):
+            try:
+                # Finish optional work before the enclosing deadline, so a
+                # slow release/README cannot discard already retrieved facts.
+                async with asyncio.timeout(min(limit, timeout_seconds * .8)):
+                    return await self._json(session, base + path, optional=True)
+            except (_LookupFailure, TimeoutError, OSError) as error:
+                unavailable[name] = str(error) if isinstance(error, _LookupFailure) else type(error).__name__
+                return None
         # Child requests share the same enclosing cancellation/total budget.
         tasks = [asyncio.create_task(self._json(session, base)),
-                 asyncio.create_task(self._json(session, base+'/readme', optional=True)),
-                 asyncio.create_task(self._json(session, base+'/releases/latest', optional=True))]
+                 asyncio.create_task(optional('/readme', 'readme', 20)),
+                 asyncio.create_task(optional('/releases/latest', 'release', 5))]
         try:
             metadata, readme, release = await asyncio.gather(*tasks)
         finally:
@@ -407,7 +540,11 @@ class OnlineLookupService:
             if url and not release.get('draft') and not release.get('prerelease'):
                 body = json.dumps({'tag':_text(release.get('tag_name'),100),'published_at':_text(release.get('published_at'),50),'notes':_text(release.get('body'),450)},ensure_ascii=False)
                 sources.append(LookupSource('最新正式发布',url,body[:650]))
-        return LookupResult('ok',tuple(sources[:self.settings.max_sources]),data=json.dumps({'retrieved_at_unix':int(time.time())}))
+        data = {'retrieved_at_unix': int(time.time())}
+        if unavailable:
+            data['unavailable_sections'] = unavailable
+        return LookupResult('ok',tuple(sources[:self.settings.max_sources]),data=json.dumps(data),
+                            reason='github_partial_sources' if unavailable else '')
 
     @staticmethod
     def _repo_source(item):

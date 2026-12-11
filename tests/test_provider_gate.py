@@ -226,6 +226,25 @@ class ProviderGateTests(unittest.IsolatedAsyncioTestCase):
         await gate.consume(fixture(), self.collect)
         self.assertNotIn("response_format", self.backend.calls[1][2]["extra_body"])
 
+    async def test_kouri_reasoning_has_room_for_answer_without_changing_other_routes(self):
+        self.provider.client.base_url = 'https://api.kouri.chat/v1'
+        self.provider.provider_config.update(id='kouri-chat', provider='custom', custom_extra_body={})
+        original = copy.deepcopy(self.provider.provider_config)
+        await self.gate().consume(fixture(), self.collect, json_output=True)
+        self.assertEqual(self.backend.calls[0][2]['extra_body']['max_tokens'], 8192)
+        self.assertEqual(self.provider.provider_config, original)
+        self.assertEqual(len(self.backend.calls), 1)
+
+    async def test_kouri_output_limit_stays_bounded_and_honors_explicit_lower_limit(self):
+        self.provider.client.base_url = 'https://api.kouri.chat/v1'
+        self.provider.provider_config.update(id='kouri-chat', provider='custom',
+                                             custom_extra_body={'max_tokens': 4096})
+        await self.gate().consume(fixture(), self.collect)
+        self.assertEqual(self.backend.calls[0][2]['extra_body']['max_tokens'], 4096)
+        self.provider.provider_config['custom_extra_body'] = {'max_tokens': 8193}
+        with self.assertRaisesRegex(pg.AdapterUnavailable, 'output_limit_exceeds_gate'):
+            self.gate()
+
     async def test_prepare_cannot_remove_or_reorder_history(self):
         self.provider.prepare_hook = lambda rows: rows.reverse()
         with self.assertRaisesRegex(pg.AdapterUnavailable, "payload_content_changed"):
@@ -474,7 +493,7 @@ class ActualSDKContracts(unittest.IsolatedAsyncioTestCase):
 
     async def test_actual_sdk_and_provider_retry_both_make_one_attempt(self):
         self.mode = "error"
-        with self.assertRaisesRegex(pg.ProviderAttemptError, "provider_request_failed"):
+        with self.assertRaisesRegex(pg.ProviderAttemptError, "provider_timeout"):
             await pg.FailFastOpenAI(self.provider).consume(fixture(), self.collect)
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(self.output, [])

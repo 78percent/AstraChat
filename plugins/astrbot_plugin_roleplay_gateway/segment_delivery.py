@@ -61,7 +61,7 @@ class AttemptToken:
 class InputRef:
     message_id: str
     speaker_id: str
-    id_kind: str = "onebot"
+    id_kind: str = "wechat_native"
 
     def __post_init__(self) -> None:
         normalized = incoming_message_id(self.message_id, self.id_kind)
@@ -265,7 +265,7 @@ class SegmentSender:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         first_not_before: float = 0.0,
         interval_samples: tuple[float, ...] | None = None,
-        id_kind: str = "onebot",
+        id_kind: str = "wechat_native",
         prepare_call=None,
     ) -> None:
         for value, zero_ok in ((segment_interval, True), (send_timeout, False), (close_timeout, True)):
@@ -420,8 +420,10 @@ class SegmentSender:
                     response = call.result()
                 except _NotDispatched:
                     return await self._finish(seq, claim, "FAILED", "stale_before_dispatch")
-                except DefiniteSendFailure:
-                    return await self._finish(seq, claim, "FAILED", "platform_rejected")
+                except DefiniteSendFailure as exc:
+                    reason = ("wechat_disconnected" if str(exc) == "native_reply_disconnected_before_dispatch"
+                              else "platform_rejected")
+                    return await self._finish(seq, claim, "FAILED", reason)
                 except asyncio.CancelledError:
                     return await self._finish(seq, claim, "UNKNOWN", "send_cancelled")
                 except Exception:

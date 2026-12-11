@@ -122,7 +122,7 @@ def _history_pair(turn: Any) -> tuple[Message, ...]:
         delivery["evidence"] = sorted(evidence_kinds)
     user = json.dumps({"current_speaker_batch": speakers,
                        "reply_delivery": delivery}, ensure_ascii=False)
-    # QQ bubbles are joined with an explicit paragraph separator. No generated
+    # Message bubbles are joined with an explicit paragraph separator. No generated
     # draft, hidden tail, tool role or stored input-provided role is consulted.
     return ((Message("user", user),) if speakers else ()) + ((Message("assistant", "\n\n".join(texts)),) if texts else ())
 

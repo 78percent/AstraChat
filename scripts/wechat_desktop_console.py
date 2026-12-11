@@ -62,8 +62,8 @@ def keyboard_stop_requested():
 
 def run_console():
     if os.name == "nt":
-        ctypes.windll.kernel32.SetConsoleTitleW("三叶微信 — 关闭窗口即停止服务")
-    print("三叶微信\n关闭此窗口或按 Enter，会停止机器人服务并退出 Docker Desktop。\n", flush=True)
+        ctypes.windll.kernel32.SetConsoleTitleW("小鲸鱼微信 — 关闭窗口即停止服务")
+    print("小鲸鱼微信\n关闭此窗口或按 Enter，会停止机器人服务并退出 Docker Desktop。\n", flush=True)
     session_id = uuid.uuid4().hex
     result_file = startup.DATA / ("desktop-session-" + session_id + ".result.json")
     process = spawn_session(session_id)

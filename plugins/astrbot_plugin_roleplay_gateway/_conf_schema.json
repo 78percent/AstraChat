@@ -3,7 +3,10 @@
     "description": "控制台聊天 API 方案",
     "type": "string",
     "default": "deepseek",
-    "options": ["deepseek", "kouri"],
+    "options": [
+      "deepseek",
+      "kouri"
+    ],
     "hint": "请在个性化配置中测试并切换方案。"
   },
   "console_profiles": {
@@ -19,10 +22,27 @@
     "hint": "当前活动方案的会话模型；通过桌面个性化配置切换。"
   },
   "console_search_model": {
-    "description": "搜索模型（待接入）",
+    "description": "联网搜索模型 ID",
     "type": "string",
     "default": "",
-    "hint": "仅保存配置，现有联网搜索服务不变。"
+    "hint": "Kouri 和自定义 Chat 端点使用。"
+  },
+  "console_search_protocol": {
+    "description": "搜索协议",
+    "type": "string",
+    "default": "kouri",
+    "options": ["kouri", "chat", "http"]
+  },
+  "console_search_url": {
+    "description": "自定义搜索端点地址",
+    "hint": "使用完整 HTTPS 地址。localhost、127.0.0.1、[::1] 和 host.docker.internal 也支持 HTTP。",
+    "type": "string",
+    "default": ""
+  },
+  "console_search_params": {
+    "description": "自定义搜索请求参数（JSON 对象）",
+    "type": "string",
+    "default": "{}"
   },
   "console_image_model": {
     "description": "生图模型（待接入）",
@@ -37,26 +57,13 @@
     "hint": "控制台支持 1–100 轮，实际输入仍受 Token 预算约束。"
   },
   "native_enabled": {
-    "description": "启用微信群回复",
+    "description": "启用个人微信回复",
     "type": "bool",
     "default": false,
     "hint": "保存后，在启动窗口点击“重新连接”恢复微信监听。"
   },
-  "native_wake_names": {
-    "description": "微信群唤醒名字",
-    "type": "list",
-    "default": [
-      "三叶",
-      "佐仓三叶"
-    ]
-  },
-  "native_wake_regex": {
-    "description": "微信群唤醒正则",
-    "type": "list",
-    "default": []
-  },
   "native_reply_probability": {
-    "description": "微信群回复概率",
+    "description": "个人微信回复概率",
     "type": "float",
     "default": 1.0,
     "hint": "0 至 1；1 表示不随机跳过。仅在启用发言策略时生效。"
@@ -75,17 +82,28 @@
         "type": "float",
         "default": 6.0
       },
+      "github_timeout_seconds": {
+        "description": "GitHub 检索超时秒数",
+        "type": "float",
+        "default": 30.0,
+        "hint": "仅公开 GitHub 仓库和仓库搜索，0.1 至 45 秒；仍受整轮回复期限约束。"
+      },
       "max_sources": {
         "description": "最多来源数",
         "type": "int",
         "default": 3
+      },
+      "search_timeout_seconds": {
+        "type": "float",
+        "description": "通用联网搜索超时（秒），独立于天气查询，最多 120 秒",
+        "default": 120.0
       }
     }
   },
   "reply_pacing": {
     "description": "角色回复节奏",
     "type": "object",
-    "hint": "这些节奏参数同时用于 QQ、ClawBot 私聊和微信群。",
+    "hint": "用于个人微信私聊和群聊。",
     "items": {
       "enabled": {
         "description": "启用发言策略",
@@ -156,16 +174,11 @@
         "description": "窗口内最多轮数",
         "type": "int",
         "default": 3
-      },
-      "probability": {
-        "description": "QQ / ClawBot 回复概率",
-        "type": "float",
-        "default": 0.6
       }
     }
   },
   "native_admin_ids": {
-    "description": "微信群记忆管理员",
+    "description": "个人微信记忆管理员",
     "type": "list",
     "default": []
   },
@@ -185,10 +198,10 @@
     "description": "已绑定微信群 ID",
     "type": "list",
     "default": [],
-    "hint": "当前只支持一个群；更换群需同时更新本机桥接绑定。"
+    "hint": "由微信账号中的会话响应开关管理。"
   },
   "native_platform_id": {
-    "description": "微信群入口 ID",
+    "description": "个人微信入口 ID",
     "type": "string",
     "default": "wechat-native-sakura",
     "readonly": true,
@@ -205,12 +218,8 @@
     "description": "回复模式",
     "type": "string",
     "default": "neutral_receipt",
-    "options": [
-      "neutral_receipt",
-      "neutral_stream",
-      "roleplay_stream"
-    ],
-    "hint": "微信群通道使用 roleplay_stream。"
+    "readonly": true,
+    "hint": "完成个人微信与人设配置后使用 roleplay_stream。"
   },
   "provider_id": {
     "description": "已绑定回复模型",
@@ -247,78 +256,8 @@
     "default": "",
     "readonly": true
   },
-  "enabled": {
-    "description": "启用 QQ 回复",
-    "type": "bool",
-    "default": false,
-    "hint": "仅响应指定私聊和群。"
-  },
-  "platform_id": {
-    "description": "QQ 平台实例 ID",
-    "type": "string",
-    "default": "",
-    "hint": "填写机器人配置中的 ID，例如 qq-sakura；不要填写适配器类型。"
-  },
-  "bot_self_id": {
-    "description": "机器人登录 QQ 号",
-    "type": "string",
-    "default": ""
-  },
-  "admin_private_ids": {
-    "description": "允许私聊的 QQ 号",
-    "type": "list",
-    "default": [],
-    "hint": "空列表拒绝所有私聊。每项为字符串 QQ 号。"
-  },
-  "memory_admin_ids": {
-    "description": "记忆管理员 QQ 号",
-    "type": "list",
-    "default": [],
-    "hint": "管理群记忆及指定会话；私聊白名单不自动授予此权限。修改后重新加载插件。"
-  },
-  "allowed_group_ids": {
-    "description": "允许回复的 QQ 群号",
-    "type": "list",
-    "default": [],
-    "hint": "空列表拒绝所有群。只接受 @机器人、名字或正则命中的消息。"
-  },
-  "wake_names": {
-    "description": "QQ 群唤醒名字或别名",
-    "type": "list",
-    "default": [],
-    "hint": "任意位置匹配；不是人设内容。修改后重新加载插件。"
-  },
-  "wake_regex": {
-    "description": "QQ 群额外唤醒正则",
-    "type": "list",
-    "default": [],
-    "hint": "使用 regex 库，每条最多 5 ms、每次总计 20 ms；超时规则本次加载期间停用。修改后重新加载插件。"
-  },
-  "wechat_enabled": {
-    "description": "启用 ClawBot 微信私聊",
-    "type": "bool",
-    "default": false,
-    "hint": "这是独立的扫码私聊通道；桌面微信群机器人使用上方“启用微信群回复”。"
-  },
-  "wechat_platform_id": {
-    "description": "ClawBot 私聊实例 ID",
-    "type": "string",
-    "default": "wechat-sakura"
-  },
-  "wechat_allowed_private_ids": {
-    "description": "ClawBot 私聊白名单",
-    "type": "list",
-    "default": [],
-    "hint": "使用 ClawBot 事件中的用户 ID。空列表拒绝所有私聊。"
-  },
-  "wechat_admin_ids": {
-    "description": "ClawBot 私聊记忆管理员",
-    "type": "list",
-    "default": [],
-    "hint": "只管理该私聊通道的记忆。"
-  },
   "native_allowed_private_ids": {
-    "description": "原生微信允许的私聊联系人 ID（最多一个）",
+    "description": "原生微信允许的私聊联系人 ID",
     "type": "list",
     "default": []
   },
@@ -331,5 +270,42 @@
     "description": "群语音由 AI 判断是否在对机器人说话",
     "type": "bool",
     "default": false
+  },
+  "message_aggregation": {
+    "description": "回复消息聚合",
+    "type": "object",
+    "items": {
+      "enabled": {
+        "description": "启用消息聚合",
+        "type": "bool",
+        "default": false
+      },
+      "quiet_seconds": {
+        "description": "每条消息等待（秒）",
+        "type": "float",
+        "default": 7.0
+      },
+      "max_seconds": {
+        "description": "最长聚合等待（秒）",
+        "type": "float",
+        "default": 20.0
+      }
+    }
+  },
+  "vision": {
+    "description": "识图模型",
+    "type": "object",
+    "items": {
+      "enabled": {
+        "description": "启用识图",
+        "type": "bool",
+        "default": false
+      },
+      "model": {
+        "description": "Kouri识图模型ID",
+        "type": "string",
+        "default": ""
+      }
+    }
   }
 }

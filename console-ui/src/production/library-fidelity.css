@@ -1,0 +1,132 @@
+/* Package D only. The visual imports supply the preview's folio and schedule
+   layouts; these rules bridge the React dialog/field wrappers and real history. */
+.persona-folio.library-personas .folio-editor-cover:disabled {
+  background: var(--folio-paper) !important;
+  color: var(--folio-ink) !important;
+}
+.persona-folio.library-personas .folio-editor-cover:disabled > span { color: #fff; }
+.persona-folio.library-personas .folio-cover:disabled {
+  background: var(--folio-paper) !important;
+  color: var(--folio-ink) !important;
+}
+.persona-folio.library-personas .folio-editor-actions [data-action="lib-delete-persona"]:not(:disabled):hover { color: var(--danger); }
+
+/* The preview's #dialog rules do not reach the shared React <Dialog>. Do not
+   change that primitive or the dialogs owned by the other work packages. */
+.production-dialog.library-dialog {
+  width: min(510px, calc(100vw - 40px));
+  max-height: calc(100dvh - 40px);
+  margin: auto;
+  padding: 26px !important;
+  overflow: auto;
+  border: 1px solid var(--line) !important;
+  border-radius: 18px !important;
+  background: var(--surface) !important;
+  color: var(--ink) !important;
+  box-shadow: 0 25px 100px #211d2f26;
+}
+.production-dialog.library-dialog::backdrop { background: #080c1459; }
+.production-dialog.library-dialog > form { max-height: none; }
+.production-dialog.library-dialog .dialog-heading {
+  padding: 0;
+  margin: 0 0 25px;
+  border: 0;
+  gap: 16px;
+}
+.production-dialog.library-dialog .dialog-heading h2 {
+  margin: 0;
+  font: 500 19px/1.5 var(--font-ui);
+  overflow-wrap: anywhere;
+}
+.production-dialog.library-dialog .dialog-heading .icon-button { flex-shrink: 0; }
+.production-dialog.library-dialog fieldset.production-dialog-body {
+  display: block;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+}
+.production-dialog.library-dialog .dialog-actions {
+  margin: 25px 0 0;
+  padding: 0;
+  border: 0;
+}
+.production-dialog.library-dialog .dialog-note { margin: 12px 0; }
+.production-dialog.library-dialog .field > span { font-size: 12px; color: var(--muted); }
+.production-dialog.library-dialog .field :is(input, select, textarea) {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.8;
+}
+.production-dialog.library-dialog .field input[readonly] { color: var(--muted); cursor: default; }
+.production-dialog.library-dialog .lib-task-dialog .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.production-dialog.library-dialog .lib-task-dialog textarea { min-height: 112px; line-height: 1.9; }
+.production-dialog.library-dialog .lib-weekdays { min-width: 0; }
+.production-dialog.library-dialog .lib-task-enabled input { padding: 0; }
+.production-dialog.library-dialog .library-persona-delete .field:last-child { margin-bottom: 0; }
+.production-dialog.library-prompt-dialog { width: min(720px, calc(100vw - 32px)); }
+.production-dialog.library-dialog .persona-prompt-preview .lib-prompt-preview {
+  max-height: 58dvh;
+  margin: 0;
+  padding: 8px 2px;
+  overflow-y: auto;
+  background: transparent;
+  color: var(--ink);
+  font: 400 16px/1.9 var(--font-ui);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Real execution records use their own table instead of inheriting the task
+   table's five fixed columns and its five-cell mobile placement rules. */
+.library-schedules .library-run-table { table-layout: fixed; width: 100%; font-size: inherit; }
+.library-schedules .library-run-table th {
+  padding: 10px 14px 10px 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font: 400 20px/28px var(--font-heading);
+  letter-spacing: .025em;
+}
+.library-schedules .library-run-table th:first-child { width: 190px; }
+.library-schedules .library-run-table th:nth-child(2) { width: 164px; }
+.library-schedules .library-run-table td {
+  padding: 24px 18px 24px 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.library-schedules .library-run-time { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.library-schedules .library-run-status { font-size: 14px; }
+.library-schedules .lib-task-list { overflow: visible; }
+.library-schedules .lib-task-table { min-width: 0; }
+.library-schedules .quiet-menu summary[aria-disabled="true"] { cursor: default; }
+.library-schedules .quiet-menu .quiet-menu-items .button { width: 100%; }
+
+@media (max-width: 760px) {
+  .library-schedules .library-run-table th:first-child { width: 148px; }
+  .library-schedules .library-run-table th:nth-child(2) { width: 130px; }
+}
+@media (max-width: 600px) {
+  .production-dialog.library-dialog .lib-task-dialog .fields { grid-template-columns: minmax(0, 1fr); }
+  .library-schedules .library-run-table thead { display: none; }
+  .library-schedules .library-run-table tbody { display: block; }
+  .library-schedules .library-run-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px 16px;
+    padding: 23px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .library-schedules .library-run-table td { display: block; padding: 0; border: 0; }
+  .library-schedules .library-run-status { text-align: right; }
+  .library-schedules .library-run-table .production-run-text { grid-column: 1 / -1; max-width: none; }
+}
+

@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Alert, App, Button, Card, Descriptions, Space, Tag, Timeline, Typography } from 'antd';
 import { PlayCircleOutlined, PoweroffOutlined, ReloadOutlined, SettingOutlined } from '@ant-design/icons';
-import { writeControl } from './live-data';
+import { useAccountApi } from './api/account-scope';
+import { scopedReadUrl } from './api/scoped-url';
 import dayjs from 'dayjs';
 
 type State = { stage: string; message: string; connected: boolean; active: boolean; canStart: boolean; canReconnect: boolean; heartbeatAt?: number; needsCleanup?: boolean; voice?: { enabled: boolean; asr?: string; tts?: string } };
 const voiceTitles: Record<string, string> = { starting: '预热中', ready: '就绪', failed: '不可用', closed: '已关闭' };
 const titles: Record<string, string> = { starting: '正在启动', waiting_for_wechat: '等待微信登录', ready: '机器人运行中', degraded: '需要重新连接', reconnecting: '正在重新连接', stopping: '正在停止', stopped: '机器人已停止', failed: '启动未完成', stop_failed: '停止未完成' };
 export function HomePage() {
+  const { accountId, writeControl } = useAccountApi();
   const { message, modal } = App.useApp();
   const [state, setState] = useState<State | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState('');
   const [events, setEvents] = useState<{ stage: string; message: string; time: string }[]>([]);
@@ -16,7 +18,7 @@ export function HomePage() {
     let timer: number;
     const refresh = async () => {
       try {
-        const response = await fetch('/api/launcher', { headers: { 'X-Console-Read': '1' }, cache: 'no-store', signal: controller.signal });
+        const response = await fetch(scopedReadUrl('/api/launcher', accountId), { headers: { 'X-Console-Read': '1' }, cache: 'no-store', signal: controller.signal });
         if (!response.ok) throw new Error();
         const data: State = await response.json();
         if (controller.signal.aborted) return;
@@ -27,7 +29,7 @@ export function HomePage() {
     };
     refresh();
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, []);
+  }, [accountId]);
   const run = async (action: string) => {
     setBusy(action);
     try { setState(await writeControl<State>({ action }, 'launcher')); }

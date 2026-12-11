@@ -1,0 +1,2 @@
+"""Windows WeChat bridge support."""
+

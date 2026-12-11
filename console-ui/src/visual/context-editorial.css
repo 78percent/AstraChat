@@ -1,0 +1,490 @@
+/* Context is one reading workspace; dividers carry the section hierarchy. */
+.workspace[data-view="context"] #content {
+  position: relative;
+}
+
+.workspace[data-view="context"] .page {
+  position: static;
+}
+
+.workspace[data-view="context"] .cx-layout-split {
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 32px;
+}
+
+.workspace[data-view="context"] .cx-section-heading {
+  min-height: 32px;
+  margin-bottom: 0;
+  padding-bottom: 18px;
+}
+
+.workspace[data-view="context"] .cx-section-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 14px !important;
+  line-height: 22px;
+}
+
+.workspace[data-view="context"] .cx-section-heading h2 svg {
+  width: 17px;
+  height: 17px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.workspace[data-view="context"] .cx-history-block > .cx-section-heading {
+  border-bottom: 1px solid var(--line);
+}
+
+.workspace[data-view="context"] .cx-message-list {
+  display: block;
+}
+
+.workspace[data-view="context"] .cx-message-card {
+  padding: 23px 0 25px;
+  gap: 12px 20px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.workspace[data-view="context"] .cx-message-author {
+  display: grid;
+  grid-template-columns: minmax(120px, 164px) minmax(0, 1fr);
+  gap: 12px;
+  min-height: 32px;
+  line-height: 22px;
+}
+
+.cx-message-person,
+.cx-message-stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.workspace[data-view="context"] .cx-author-name {
+  max-width: 112px;
+  font-size: 12px;
+}
+
+.workspace[data-view="context"] .cx-role-badge {
+  min-width: 32px;
+  height: 22px;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 500;
+  border: 0;
+  border-radius: 4px;
+  letter-spacing: 0;
+}
+
+.workspace[data-view="context"] .cx-role-user {
+  color: var(--muted);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.workspace[data-view="context"] .cx-role-ai {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.workspace[data-view="context"] .cx-message-content {
+  font-size: 14px;
+  line-height: 1.95;
+}
+
+.workspace[data-view="context"] .cx-message-actions {
+  gap: 8px;
+}
+
+.workspace[data-view="context"] .cx-message-actions > button {
+  width: auto;
+  min-height: 32px;
+  padding: 5px 7px;
+  gap: 5px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+}
+
+.workspace[data-view="context"] .cx-message-actions > button > span {
+  display: inline;
+}
+
+.workspace[data-view="context"] .cx-message-actions > button:hover {
+  color: var(--ink);
+  background: var(--accent-soft);
+}
+
+.workspace[data-view="context"] .cx-message-actions > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.workspace[data-view="context"] .cx-expand-message {
+  padding-top: 8px;
+}
+
+.workspace[data-view="context"] .cx-history-bottom {
+  padding-top: 40px;
+  padding-bottom: 6px;
+}
+
+.workspace[data-view="context"] .cx-pagination {
+  gap: 12px;
+}
+
+.workspace[data-view="context"] .cx-page-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.workspace[data-view="context"] .cx-pagination .cx-page-dot {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  min-width: 24px;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 6px;
+}
+
+.workspace[data-view="context"] .cx-pagination-dot {
+  display: block;
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+  opacity: .55;
+}
+
+.workspace[data-view="context"] .cx-pagination .cx-page-dot[aria-current="page"] {
+  color: var(--accent);
+  background: transparent;
+}
+
+.workspace[data-view="context"] .cx-page-dot[aria-current="page"] .cx-pagination-dot {
+  width: 8px;
+  height: 8px;
+  opacity: 1;
+}
+
+.workspace[data-view="context"] .cx-pagination .cx-page-dot:hover {
+  color: var(--accent);
+  background: transparent;
+}
+
+.workspace[data-view="context"] .cx-pagination .cx-page-arrow {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  min-height: 36px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: var(--ink);
+}
+
+.workspace[data-view="context"] .cx-page-arrow svg {
+  width: 18px;
+  height: 18px;
+}
+
+.workspace[data-view="context"] .cx-pagination .cx-page-arrow:hover:not(:disabled),
+.workspace[data-view="context"] .cx-pagination .cx-page-arrow:focus-visible {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.workspace[data-view="context"] .cx-pagination .cx-page-arrow:disabled {
+  color: var(--disabled-ink, var(--muted));
+  /* Keep the global disabled-control fill out of icon-only pagination. */
+  background: transparent !important;
+  opacity: .55;
+}
+
+.workspace[data-view="context"] .cx-pagination .button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.workspace[data-view="context"] .cx-side-panels {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding-left: 28px;
+  padding-bottom: 200px;
+  border-left: 1px solid var(--line);
+}
+
+.workspace[data-view="context"] .cx-core-block,
+.workspace[data-view="context"] .cx-manage-block {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.workspace[data-view="context"] .cx-core-editor {
+  min-height: 198px;
+  padding: 12px 13px !important;
+  font-size: 13px !important;
+  line-height: 1.95 !important;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--surface) 65%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--line) 75%, var(--muted) 25%) !important;
+  border-radius: 6px;
+}
+
+.workspace[data-view="context"] .cx-core-editor:focus-visible {
+  border-color: var(--accent) !important;
+  outline: 2px solid color-mix(in srgb, var(--accent) 32%, transparent) !important;
+  outline-offset: 2px !important;
+}
+
+.workspace[data-view="context"] .cx-core-footer {
+  margin-top: 0;
+  padding-top: 14px;
+  border-top: 0;
+}
+
+.workspace[data-view="context"] .cx-manage-block {
+  margin-top: 28px;
+  padding-top: 25px;
+  border-top: 1px solid var(--line);
+}
+
+.workspace[data-view="context"] .cx-backup-choice {
+  min-height: 62px;
+  padding: 16px 0;
+  gap: 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.workspace[data-view="context"] .cx-manage-actions {
+  display: block;
+  padding-top: 0;
+}
+
+.workspace[data-view="context"] .cx-manage-block > .cx-section-heading {
+  padding-bottom: 4px;
+}
+
+.workspace[data-view="context"] .cx-operation-row {
+  padding: 17px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.workspace[data-view="context"] .cx-operation-row:last-child {
+  border-bottom: 0;
+}
+
+.workspace[data-view="context"] .cx-manage-actions .button {
+  flex: none;
+  justify-content: center;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 12px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+
+.workspace[data-view="context"] .cx-manage-actions .button:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+.workspace[data-view="context"] .cx-manage-actions .cx-clear-button {
+  color: #fff;
+  background: #c84249;
+  border-color: #c84249;
+}
+
+.workspace[data-view="context"] .cx-manage-actions .cx-clear-button:hover:not(:disabled) {
+  color: #fff;
+  background: #b5323b;
+  border-color: #b5323b;
+}
+
+.workspace[data-view="context"] .cx-manage-actions .button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.workspace[data-view="context"] .cx-manage-actions .cx-clear-button:focus-visible {
+  outline-color: #c84249;
+}
+
+.workspace[data-view="context"] .cx-manage-actions .cx-restore-button:disabled {
+  color: var(--disabled-ink, var(--muted));
+  background: transparent;
+  border-color: var(--line);
+}
+
+.workspace[data-view="context"] .cx-reading-figure {
+  position: absolute;
+  right: 18px;
+  bottom: 16px;
+  display: flex;
+  justify-content: flex-end;
+  margin: 0;
+  padding: 0;
+  pointer-events: none;
+}
+
+.workspace[data-view="context"] .cx-reading-art {
+  display: block;
+  width: 180px;
+  height: 180px;
+  object-fit: contain;
+  user-select: none;
+}
+
+.cx-dialog-message-meta .cx-message-stamp {
+  margin-left: 4px;
+}
+
+.cx-backup-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 0 0 16px;
+  padding: 0 0 16px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+@media (max-width: 1150px) {
+  .workspace[data-view="context"] .cx-layout-split {
+    grid-template-columns: minmax(0, 1fr) 254px;
+    gap: 24px;
+  }
+
+  .workspace[data-view="context"] .cx-side-panels {
+    padding-left: 22px;
+  }
+
+  .workspace[data-view="context"] .cx-message-author {
+    grid-template-columns: minmax(90px, 130px) minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .workspace[data-view="context"] .cx-message-card {
+    column-gap: 12px;
+  }
+
+  .workspace[data-view="context"] .cx-message-actions {
+    gap: 3px;
+  }
+}
+
+@media (max-width: 950px) {
+  .workspace[data-view="context"] .cx-message-author {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .workspace[data-view="context"] .cx-message-actions {
+    align-self: start;
+  }
+
+  .workspace[data-view="context"] .cx-message-stamp {
+    gap: 8px;
+  }
+}
+
+@media (max-width: 810px) {
+  .workspace[data-view="context"] .cx-layout-split {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+  }
+
+  .workspace[data-view="context"] .cx-side-panels {
+    padding-top: 26px;
+    padding-left: 0;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+
+  .workspace[data-view="context"] .cx-message-author {
+    grid-template-columns: minmax(120px, 164px) minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .workspace[data-view="context"] .cx-core-editor {
+    min-height: 180px;
+  }
+
+}
+
+@media (max-width: 650px) {
+  .workspace[data-view="context"] .cx-message-card {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 20px 0;
+    row-gap: 12px;
+  }
+
+  .workspace[data-view="context"] .cx-message-author {
+    grid-template-columns: minmax(0, 1fr) auto;
+    min-height: 24px;
+  }
+
+  .workspace[data-view="context"] .cx-message-actions {
+    grid-column: 1;
+    grid-row: 3;
+    justify-self: end;
+    gap: 8px;
+  }
+
+  .workspace[data-view="context"] .cx-message-actions > button {
+    min-height: 36px;
+    padding: 6px 8px;
+  }
+
+  .workspace[data-view="context"] .cx-message-content {
+    font-size: 13px;
+  }
+
+  .workspace[data-view="context"] .cx-author-name {
+    max-width: 100px;
+  }
+
+  .workspace[data-view="context"] .cx-history-bottom {
+    padding-top: 28px;
+  }
+
+  .workspace[data-view="context"] .cx-side-panels {
+    padding-bottom: 152px;
+  }
+
+  .workspace[data-view="context"] .cx-reading-figure {
+    right: 12px;
+    bottom: 12px;
+  }
+
+  .workspace[data-view="context"] .cx-reading-art {
+    width: 136px;
+    height: 136px;
+  }
+}

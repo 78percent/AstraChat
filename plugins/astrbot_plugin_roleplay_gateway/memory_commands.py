@@ -13,7 +13,7 @@ import re
 from .context_budget import ContextBudget, estimate_tokens
 from .gate import (
     DefiniteSendFailure, Envelope, Sender, incoming_message_id, native_group_id,
-    native_person_id, opaque_id, send_evidence,
+    native_person_id, send_evidence,
 )
 from .memory_store import Namespace
 
@@ -77,29 +77,18 @@ def parse_command(text: str) -> MemoryCommand:
 def command_namespace(command: MemoryCommand, event: Envelope, settings, persona_id: str) -> Namespace:
     """Authorize before any memory lookup; selectors never change reply routing."""
     current_peer = event.group_id if event.kind == "group" else event.sender_id
-    id_kind = getattr(settings, "id_kind", "onebot")
-    if id_kind == "weixin" and command.kind is not None:
-        raise CommandError("permission_denied")
-    if id_kind == "wechat_native" and (
-            command.kind is not None or event.kind not in ("group", "private")
+    if (command.kind is not None or event.kind not in ("group", "private")
             or (event.kind == "group" and native_group_id(event.group_id) is None)
             or native_person_id(event.sender_id) is None):
         raise CommandError("permission_denied")
-    kind = command.kind or event.kind
-    peer_id = command.peer_id or current_peer
+    kind = event.kind
     administrators = getattr(settings, "memory_admin_ids", frozenset())
-    administrator = event.sender_id in administrators
-    if event.kind == "group":
-        if not administrator or command.kind is not None:
-            raise CommandError("permission_denied")
-    elif event.kind != "private":
+    if kind == "group" and event.sender_id not in administrators:
         raise CommandError("permission_denied")
-    elif (kind != "private" or peer_id != event.sender_id) and not administrator:
+    permitted = settings.allowed_group_ids if kind == "group" else settings.allowed_private_ids
+    if current_peer not in permitted:
         raise CommandError("permission_denied")
-    permitted = settings.allowed_group_ids if kind == "group" else settings.admin_private_ids
-    if kind not in ("private", "group") or peer_id not in permitted:
-        raise CommandError("permission_denied")
-    return Namespace(settings.platform_id, kind, peer_id, persona_id)
+    return Namespace(settings.platform_id, kind, current_peer, persona_id)
 
 
 class MemoryCommandService:
@@ -128,14 +117,12 @@ class MemoryCommandService:
         if (not self._live() or not self.service.owns(event) or event.post_type != "message"
                 or event.sender_id == event.bot_self_id):
             return False
-        if settings.id_kind == "weixin" and (event.kind != "private" or opaque_id(event.sender_id) is None):
-            return False
-        if settings.id_kind == "wechat_native" and (
-                event.kind not in ("group", "private") or (event.kind == "group" and native_group_id(event.group_id) is None)
+        if (event.kind not in ("group", "private")
+                or (event.kind == "group" and native_group_id(event.group_id) is None)
                 or native_person_id(event.sender_id) is None):
             return False
         if event.kind == "private":
-            return event.sender_id in settings.admin_private_ids
+            return event.sender_id in settings.allowed_private_ids and event.sender_id in settings.admin_private_ids
         return (event.kind == "group" and event.group_id in settings.allowed_group_ids
                 and event.bot_self_id in event.mentions)
 
@@ -182,9 +169,21 @@ class MemoryCommandService:
             lock = self._targets.setdefault(target, asyncio.Lock())
             task = asyncio.create_task(self._run(event, sender, command, namespace, rejection, lock),
                                        name="roleplay-memory-command")
+            task._native_event = event
             self._workers.add(task)
             task.add_done_callback(lambda done: self._done(done, self._workers))
             return "ACCEPTED"
+
+    async def revoke_conversations(self, removed):
+        affected = []
+        for task in tuple(self._workers):
+            event = getattr(task, '_native_event', None)
+            if event is not None and event.session in removed:
+                if not getattr(task, '_native_started', False):
+                    task.cancel()
+                affected.append(task)
+        if affected:
+            await asyncio.gather(*affected, return_exceptions=True)
 
     async def _transition(self, event, expected, status, reason, receipt=None):
         changed = await self.service.store.transition(event, expected, status,
@@ -264,12 +263,13 @@ class MemoryCommandService:
         started = False
         try:
             async with lock:
-                if not self._live():
+                if not self._eligible(event):
                     await self._transition(event, "ACCEPTED", "ABORTED", "disabled")
                     return
                 if not await self._transition(event, "ACCEPTED", "IN_FLIGHT", "started"):
                     return
                 started = True
+                asyncio.current_task()._native_started = True
                 if not self._live():
                     await self._transition(event, "IN_FLIGHT", "ABORTED", "disabled")
                     return
