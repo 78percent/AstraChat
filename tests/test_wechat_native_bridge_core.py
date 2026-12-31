@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 import uuid
 
-from scripts.wechat_native_bridge_core import (
+from scripts.wechat.native.bridge_core import (
     BridgeCore, BridgeError, BridgeJournal, BridgeSettings, COMMIT, PLATFORM, URL,
     decode_frame, handshake_ack, native_event, self_mentions,
 )

@@ -230,7 +230,7 @@ def ensure_startable(paths: AccountPaths) -> None:
     with _LOCK:
         plugin = _read(paths.astrbot / PLUGIN_CONFIG)
         profile = selected(plugin)
-        model = profile_models(plugin)[profile]
+        profile_models(plugin)[profile]
         if profile == "deepseek":
             if not _deepseek_key(paths):
                 raise ValueError("model_key_required")

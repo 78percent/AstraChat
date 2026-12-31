@@ -12,12 +12,12 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts import configure_native_wechat as configure
-from scripts.wechat_native_bridge_core import COMMIT as UPSTREAM_COMMIT
+from scripts.wechat.native.bridge_core import COMMIT as UPSTREAM_COMMIT
 
 
 class ConfigureNativeWechatTests(unittest.TestCase):
     def test_refresh_preserves_42012_commit_and_private_binding(self):
-        from scripts.wechat_native_bridge_core import WECHAT42012_COMMIT
+        from scripts.wechat.native.bridge_core import WECHAT42012_COMMIT
         configure.execute(self.root, apply=True)
         host = self.read(self.host_path)
         host.update(upstream_commit=WECHAT42012_COMMIT, private_peer='wxid_peer')

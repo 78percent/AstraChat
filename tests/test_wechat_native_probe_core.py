@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scripts.wechat_native_probe_core import NativeProbe
+from scripts.wechat.native.probe_core import NativeProbe
 
 
 class NativeProbeTests(unittest.TestCase):

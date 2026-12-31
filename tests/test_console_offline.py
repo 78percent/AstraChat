@@ -13,9 +13,9 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.console_offline import OfflineConsole
+from scripts.console.offline import OfflineConsole
 from scripts.console_export_snapshot import export_snapshot, CONFIG, NATIVE_STORE, PLUGIN
-from scripts.console_offline_admin import execute_offline
+from scripts.console.offline_admin import execute_offline
 from scripts.console_container_snapshot import collect
 from scripts.console_data_bridge import BridgeError, request_args
 from plugins.astrbot_plugin_roleplay_gateway.console.admin import atomic_json

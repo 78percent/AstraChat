@@ -10,8 +10,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from scripts.wechat_image_bridge import ImageBridge, NativeOperations, image_snapshot
-from scripts.wechat_native_bridge_core import BridgeCore, BridgeError, BridgeJournal, WECHAT42012_COMMIT
+from scripts.wechat.native.image_bridge import ImageBridge, NativeOperations, image_snapshot
+from scripts.wechat.native.bridge_core import BridgeCore, BridgeError, BridgeJournal, WECHAT42012_COMMIT
 from scripts.wechat_native_transport import NativeTransport, TransportError
 from tests import test_wechat_native_bridge as bridge_tests
 from tests.test_wechat_native_bridge_core import SESSION, incoming, send_frame, settings
@@ -107,7 +107,7 @@ class ImageInputTests(unittest.TestCase):
             self.bridge.transport.pending = True
             raise TransportError('native_image_download_unknown')
         self.bridge.transport.download_image = download
-        with patch('scripts.wechat_image_bridge.tempfile.mkdtemp', return_value=str(workspace)):
+        with patch('scripts.wechat.native.image_bridge.tempfile.mkdtemp', return_value=str(workspace)):
             event = self.bridge.observe(image(), 100)
             with self.assertRaisesRegex(TransportError, 'native_image_download_unknown'):
                 self.bridge.inputs[event['id']][1].result(timeout=5)

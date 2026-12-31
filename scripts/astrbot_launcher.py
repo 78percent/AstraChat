@@ -12,7 +12,7 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.wechat_desktop_gui import WindowLease, DATA
+from scripts.desktop_lease import WindowLease, DATA
 
 URL = 'http://127.0.0.1:5178/'
 APP_NAME = 'AstraChat'

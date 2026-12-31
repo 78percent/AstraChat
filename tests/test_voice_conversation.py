@@ -11,9 +11,9 @@ import unittest
 import uuid
 from unittest.mock import patch
 
-from scripts.wechat_native_bridge_core import BridgeCore, BridgeJournal, BridgeSettings, VOICE_COMMIT, native_event
-from scripts.wechat_voice_bridge import VoiceBridge, voice_snapshot, NOTICE
-from scripts.wechat_voice_runtime import SpeechProcess, SpeechError
+from scripts.wechat.native.bridge_core import BridgeCore, BridgeJournal, BridgeSettings, VOICE_COMMIT, native_event
+from scripts.wechat.voice.bridge import VoiceBridge, voice_snapshot, NOTICE
+from scripts.wechat.voice.runtime import SpeechProcess, SpeechError
 from scripts.wechat_speech_worker import owned_path
 from plugins.astrbot_plugin_roleplay_gateway.voice_intent import VoiceIntent, explicit_mode
 from plugins.astrbot_plugin_roleplay_gateway.gate import Envelope, ApiAccepted
@@ -135,7 +135,7 @@ class HostVoiceTests(unittest.TestCase):
             self.voice.commit(self.commit(frame,expires_at=401),400)
 
     def test_completed_audio_hash_is_rechecked_and_voice_receipt_committed_once(self):
-        from scripts.wechat_voice_runtime import sha256
+        from scripts.wechat.voice.runtime import sha256
         target=Path(self.tmp.name)/'audio.silk';target.write_bytes(b'test audio')
         reference=Path(self.tmp.name)/'ref.wav';reference.write_bytes(b'test reference')
         self.runtime.settings['reference_audio']=reference
@@ -148,7 +148,7 @@ class HostVoiceTests(unittest.TestCase):
         self.voice.release({'handle':frame['request_id']});self.assertFalse(self.runtime.jobs)
 
     def test_reference_change_before_commit_uses_definite_text_fallback(self):
-        from scripts.wechat_voice_runtime import sha256
+        from scripts.wechat.voice.runtime import sha256
         target=Path(self.tmp.name)/'audio.silk';target.write_bytes(b'audio')
         reference=Path(self.tmp.name)/'ref.wav';reference.write_bytes(b'old')
         self.runtime.settings['reference_audio']=reference
@@ -161,7 +161,7 @@ class HostVoiceTests(unittest.TestCase):
         message,payload=voice_raw()
         snap=lambda *args, **kwargs:(dict(type='event',session=SESSION,id='2',room='123@chatroom',sender='wxid_member',
              text='',mentions=[],received_at=100,kind='group',input_modality='voice'),payload,20)
-        with patch('scripts.wechat_voice_bridge.voice_snapshot',side_effect=snap):
+        with patch('scripts.wechat.voice.bridge.voice_snapshot',side_effect=snap):
             self.voice.observe(message,100);self.voice.observe(message,101)
         self.assertEqual(len(self.runtime.calls),1)
         job=next(iter(self.runtime.jobs));self.runtime.jobs[job]={'result':{'text':''}}

@@ -246,7 +246,7 @@ class DesktopStartupTests(unittest.TestCase):
         state = dict(Running=True, StartedAt="2026-10-26T01:02:03.123456789Z")
         with patch.object(launcher, "command", side_effect=replies) as command, \
                 patch.object(launcher, "json_command", side_effect=[dict(State=dict(Running=False), Mounts=[]), state]), \
-                patch.object(launcher, "require_current_mounts") as validate_mounts:
+                patch.object(launcher, "require_current_mounts"):
             self.assertIsInstance(launcher.start_astrbot("docker.exe"), float)
         self.assertEqual([call.args[0] for call in command.call_args_list], [
             ["docker.exe", "compose", "ps", "--all", "--quiet", "astrbot"],

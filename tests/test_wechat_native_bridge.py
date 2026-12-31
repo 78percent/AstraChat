@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.wechat_native_bridge import check, load_settings, main, recover, run_bridge, single_bridge
-from scripts.wechat_native_bridge_core import BridgeError
+from scripts.wechat.native.bridge_core import BridgeError
 from scripts.wechat_native_transport import TransportError
 from tests.test_wechat_native_bridge_core import SESSION, incoming, settings
 
@@ -173,8 +173,8 @@ class RunnerTests(unittest.TestCase):
         self.assertTrue(result["error_location"].startswith("send:"))
 
     def test_voice_preparation_keeps_polling_and_dispatches_once_on_owner_thread(self):
-        from scripts.wechat_voice_bridge import VoiceBridge
-        from scripts.wechat_voice_runtime import sha256
+        from scripts.wechat.voice.bridge import VoiceBridge
+        from scripts.wechat.voice.runtime import sha256
         from types import SimpleNamespace
         import uuid
         audio = self.directory / "fixture.silk"
@@ -266,7 +266,7 @@ class RunnerTests(unittest.TestCase):
         self.assertTrue((self.directory / "bridge.stop").exists())
 
     def test_expiry_is_rechecked_after_intent_before_native_call(self):
-        from scripts.wechat_native_bridge_core import BridgeCore
+        from scripts.wechat.native.bridge_core import BridgeCore
         original = BridgeCore.prepare
         def prepare(core, frame, now):
             result = original(core, frame, now)

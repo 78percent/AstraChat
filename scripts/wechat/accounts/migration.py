@@ -151,7 +151,6 @@ def _export_native(data, persona_root=None):
     """Self-contained: also sent verbatim to the owning legacy container."""
     from contextlib import closing
     import io
-    import json
     from pathlib import Path
     import sqlite3
     import tempfile

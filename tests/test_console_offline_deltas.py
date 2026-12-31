@@ -1,6 +1,5 @@
 """New offline regression specifications; not run after the renewed no-tests instruction."""
 import unittest
-from unittest.mock import patch
 
 import test_console_offline as fixture
 from scripts.console_export_snapshot import PLUGIN

@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from scripts import wechat_native_transport as transport
 from scripts import wechat_native_bridge as bridge
-from scripts.wechat_native_bridge_core import BridgeSettings
+from scripts.wechat.native.bridge_core import BridgeSettings
 
 
 class Profile42012Tests(unittest.TestCase):

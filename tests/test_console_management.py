@@ -19,7 +19,7 @@ from plugins.astrbot_plugin_roleplay_gateway.roleplay_stream import RoleplayStre
 from plugins.astrbot_plugin_roleplay_gateway.context_budget import build_prompt
 from plugins.astrbot_plugin_roleplay_gateway.persona import PersonaSnapshot
 from plugins.astrbot_plugin_roleplay_gateway.provider_gate import SpeakerInput
-import console_launcher_control as launcher
+from scripts.console import launcher_control as launcher
 from plugins.astrbot_plugin_roleplay_gateway.console import admin as console_admin
 from plugins.astrbot_plugin_roleplay_gateway.native_settings import settings_from_config as native_settings
 from plugins.astrbot_plugin_roleplay_gateway.reply_pacing import ReplyPacing
@@ -266,7 +266,7 @@ class LauncherSafetyTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == 'win32', 'Windows desktop leases')
     def test_console_opens_beside_legacy_without_raising_it_and_stays_single_instance(self):
-        from scripts import wechat_desktop_gui as gui
+        from scripts import desktop_lease as gui
         with tempfile.TemporaryDirectory() as d, patch.object(gui, 'DATA', Path(d)):
             legacy = gui.WindowLease()
             console = gui.WindowLease('console-window')

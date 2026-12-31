@@ -1,14 +1,13 @@
 """Clear-only recovery and conversation worldbooks; synthetic stores only."""
 import asyncio
-import json
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace as Obj
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 from plugins.astrbot_plugin_roleplay_gateway.console.features import ConsoleFeatures
-from plugins.astrbot_plugin_roleplay_gateway.console.memory import namespace_key, version
+from plugins.astrbot_plugin_roleplay_gateway.console.memory import namespace_key
 from plugins.astrbot_plugin_roleplay_gateway.memory_store import MemoryStore, Namespace, MemoryInput, MemoryReply
 from plugins.astrbot_plugin_roleplay_gateway.persona import PersonaSnapshot
 from plugins.astrbot_plugin_roleplay_gateway.roleplay_stream import RoleplayStreamService

@@ -7,7 +7,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scripts.wechat_desktop_probe_core import ObservedMessage, ProbeState
+from scripts.wechat.desktop.probe_core import ObservedMessage, ProbeState
 
 
 class ProbeCoreTests(unittest.TestCase):

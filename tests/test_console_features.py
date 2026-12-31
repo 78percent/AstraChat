@@ -13,8 +13,8 @@ from plugins.astrbot_plugin_roleplay_gateway.context_budget import build_prompt
 from plugins.astrbot_plugin_roleplay_gateway.provider_gate import SpeakerInput, assemble_messages
 from plugins.astrbot_plugin_roleplay_gateway.persona import PersonaSnapshot
 from plugins.astrbot_plugin_roleplay_gateway.memory_store import MemoryStore, Namespace, MemoryInput, MemoryReply, MemorySnapshot
-from scripts.wechat_native_bridge_core import BridgeCore, BridgeJournal, BridgeSettings
-from scripts.wechat_scheduled_bridge import ScheduledBridge
+from scripts.wechat.native.bridge_core import BridgeCore, BridgeJournal, BridgeSettings
+from scripts.wechat.native.scheduled_bridge import ScheduledBridge
 
 def entry(identity='a', **changes):
     return dict(id=identity, title='星空', content='小镇里有一座天文台。', enabled=True, mode='always', position='after', keywords=[]) | changes
