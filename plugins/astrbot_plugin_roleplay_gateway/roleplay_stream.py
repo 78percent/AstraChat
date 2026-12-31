@@ -16,7 +16,8 @@ import time
 from .context_budget import build_prompt, ContextBudget, ContextBudgetError
 from .dialogue_history import encode_dialogue_history
 from .dialogue_output import DialogueStream
-from .memory_store import MemoryInput, MemoryReply, MemoryStore, Namespace
+from .gate import AdmissionResult
+from .memory_store import MAX_BATCH_INPUTS, MemoryInput, MemoryReply, MemoryStore, Namespace
 from .memory_commands import MemoryCommandService, is_memory_command
 from .message_aggregation import AggregationSettings, AggregationWindow
 from .segment_delivery import InputRef
@@ -148,17 +149,17 @@ class RoleplayStreamService(NeutralStreamService):
 
     def eligibility_reason(self, event):
         reason = super().eligibility_reason(event)
-        if reason is not None:
+        if reason is not None and reason != "wake_not_matched":
             return reason
+        batch = self._batches.get(event.session)
+        batch_open = batch is not None and not batch.frozen and asyncio.get_running_loop().time() < batch.deadline
+        if reason == "wake_not_matched" and not batch_open and not self._needs_voice_addressee(event):
+            return "wake_not_matched"
         if self._arrived_while_busy(event):
             return 'aggregation_busy_arrival'
-        batch = self._batches.get(event.session)
-        if batch is not None:
-            if batch.frozen or asyncio.get_running_loop().time() >= batch.deadline:
-                return 'aggregation_busy'
-            if reason == 'wake_not_matched':
-                return None
-        return None if reason == "wake_not_matched" and self._needs_voice_addressee(event) else reason
+        if batch is not None and not batch_open:
+            return 'aggregation_busy'
+        return None
 
     def _arrived_while_busy(self, event):
         intervals = self._busy_intervals.get(event.session, ())
@@ -333,7 +334,7 @@ class RoleplayStreamService(NeutralStreamService):
             if not await self.store.claim(event, purpose='roleplay'):
                 return 'DUPLICATE'
             if (not isinstance(event.text, str) or not event.text.strip() or len(event.text) > 2000
-                    or len(batch.items) >= 64 or self._closing or self.blocked):
+                    or len(batch.items) >= MAX_BATCH_INPUTS or self._closing or self.blocked):
                 await self.store.transition(event, 'ACCEPTED', 'REJECTED', 'aggregation_input_limit')
                 return 'REJECTED'
             if not batch.append(event, now=asyncio.get_running_loop().time()):
@@ -341,6 +342,8 @@ class RoleplayStreamService(NeutralStreamService):
                 return 'IGNORED'
             batch.senders[str(event.incoming_message_id)] = sender
             return 'ACCEPTED'
+        if super().eligibility_reason(event) == "wake_not_matched" and not self._needs_voice_addressee(event):
+            return AdmissionResult("IGNORED", "wake_not_matched")
         namespace = self.namespace(event)
         snapshot = await self.memory.snapshot(namespace, limit=0)
         self._memory_epochs[namespace] = max(snapshot.epoch, self._memory_epochs.get(namespace, 0))
@@ -350,18 +353,18 @@ class RoleplayStreamService(NeutralStreamService):
         inserted = key not in self._queued_epochs
         if inserted:
             self._queued_epochs[key] = snapshot.epoch
-        if self.aggregation.enabled:
-            self._batches[event.session] = AggregationWindow(event, self.aggregation, now=asyncio.get_running_loop().time())
-            self._batches[event.session].senders = {str(event.incoming_message_id): sender}
         try:
             result = await super()._admit(event, sender)
         except BaseException:
-            self._batches.pop(event.session, None)
             if inserted:
                 self._release_input(event)
             raise
-        if result != "ACCEPTED" and inserted:
-            self._batches.pop(event.session, None)
+        if result == "ACCEPTED":
+            if self.aggregation.enabled:
+                window = AggregationWindow(event, self.aggregation, now=asyncio.get_running_loop().time())
+                window.senders = {str(event.incoming_message_id): sender}
+                self._batches[event.session] = window
+        elif inserted:
             self._release_input(event)
         return result
 
@@ -798,13 +801,17 @@ class RoleplayStreamService(NeutralStreamService):
                               for row in result.sent if row.commit_allowed)
             if not confirmed:
                 return
-            committed = await self.memory.commit_turn(
-                namespace, expected_epoch=epoch, batch_id=token.batch_id,
-                persona_revision=self.persona.revision,
-                inputs=tuple(MemoryInput(item.message_id, item.sender_id, item.display_name, item.text)
-                             for item in current),
-                replies=confirmed, complete=result.complete,
-            )
+            try:
+                committed = await self.memory.commit_turn(
+                    namespace, expected_epoch=epoch, batch_id=token.batch_id,
+                    persona_revision=self.persona.revision,
+                    inputs=tuple(MemoryInput(item.message_id, item.sender_id, item.display_name, item.text)
+                                 for item in current),
+                    replies=confirmed, complete=result.complete,
+                )
+            except ValueError as error:
+                self._log("memory_commit_rejected", event, reason=str(error))
+                return
             if committed and result.complete and self.memory_learning is not None:
                 await self.memory_learning.after_turn(namespace)
         finally:

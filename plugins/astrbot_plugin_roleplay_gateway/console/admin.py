@@ -9,6 +9,7 @@ import copy
 import hashlib
 import hmac
 import json
+import math
 from pathlib import Path
 import re
 import uuid
@@ -222,11 +223,20 @@ class ConsoleAdmin:
             # Older offline saves may still carry the obsolete global probability.
             pacing = {key: value for key, value in pacing.items() if key != 'probability'}
             config['reply_pacing'] = {**config.get('reply_pacing', {}), **pacing}
-            if config['reply_pacing']['max_bubbles'] > 4 or config['reply_pacing']['max_characters'] > 125:
+            p = config['reply_pacing']
+            max_bubbles = p.get('max_bubbles')
+            max_characters = p.get('max_characters')
+            if (isinstance(max_bubbles, bool) or not isinstance(max_bubbles, int)
+                    or isinstance(max_characters, bool) or not isinstance(max_characters, int)):
+                raise ValueError('invalid_reply_pacing')
+            if max_bubbles > 4 or max_characters > 125:
                 raise ValueError('native_reply_limit')
             for prefix in ('first_delay', 'interval'):
-                p = config['reply_pacing']
-                lo, hi = p[prefix + '_min'], p[prefix + '_max']
+                lo, hi = p.get(prefix + '_min'), p.get(prefix + '_max')
+                if (isinstance(lo, bool) or isinstance(hi, bool)
+                        or not isinstance(lo, (int, float)) or not isinstance(hi, (int, float))
+                        or not math.isfinite(lo) or not math.isfinite(hi)):
+                    raise ValueError('invalid_reply_pacing')
                 p[prefix + '_mean'], p[prefix + '_std'] = (lo + hi) / 2, (hi - lo) / 4
             probability, limit = payload.get('nativeReplyProbability'), payload.get('contextLimit')
             if type(probability) not in (int, float) or not 0 <= probability <= 1 or type(limit) is not int or not 1 <= limit <= 100:
@@ -275,9 +285,11 @@ class ConsoleAdmin:
     async def apply(self, config, native):
         plugin = self.plugin
         previous = copy.deepcopy(dict(plugin.config))
-        provider = await plugin._stream_provider(allow_missing=False)
-        old_model = provider.get_model()
+        provider = await plugin._stream_provider(allow_missing=True)
+        old_model = provider.get_model() if provider is not None else None
         router = plugin._profiles() if hasattr(plugin, '_profiles') else None
+        if router is None and provider is None:
+            raise RuntimeError('model_provider_unavailable')
         next_profile = selected(config)
         next_model = profile_models(config)[next_profile]
         # Saving a route is local configuration. Network generation belongs only
@@ -304,10 +316,10 @@ class ConsoleAdmin:
             plugin.config.update(config)
             if router is not None:
                 router.resolve(config)
-            else:
+            elif provider is not None:
                 provider.set_model(next_model)
-            apply_runtime(plugin, config, native, persona,
-                          reset_adapters=router is not None)
+            replaced_lookup = apply_runtime(plugin, config, native, persona,
+                                            reset_adapters=router is not None)
             names_path = self.data / 'roleplay/personas/console-names.json'
             try:
                 names = json.loads(names_path.read_text(encoding='utf-8'))
@@ -316,6 +328,11 @@ class ConsoleAdmin:
             names.setdefault(previous['persona_id'], previous['persona_name'])
             names[persona.persona_id] = persona.name
             atomic_json(names_path, names)
+            if replaced_lookup is not None and hasattr(replaced_lookup, 'close'):
+                try:
+                    await replaced_lookup.close()
+                except Exception:
+                    pass
             return {**self.status(), 'changed': True}
         except BaseException:
             if not written:
@@ -324,13 +341,25 @@ class ConsoleAdmin:
             atomic_json(path, previous)
             plugin.config.clear()
             plugin.config.update(previous)
-            provider.set_model(old_model)
+            if provider is not None and old_model is not None:
+                try:
+                    provider.set_model(old_model)
+                except Exception:
+                    pass
             if router is not None:
-                router.resolve(previous)
+                try:
+                    router.resolve(previous)
+                except Exception:
+                    pass
             old_persona = load_persona(self.data / 'roleplay/personas' / previous['persona_filename'],
                                       persona_id=previous['persona_id'], name=previous['persona_name'])
-            apply_runtime(plugin, previous, native_settings(previous), old_persona,
-                          reset_adapters=router is not None)
+            rollback_lookup = apply_runtime(plugin, previous, native_settings(previous), old_persona,
+                                            reset_adapters=router is not None)
+            if rollback_lookup is not None and hasattr(rollback_lookup, 'close'):
+                try:
+                    await rollback_lookup.close()
+                except Exception:
+                    pass
             raise
         finally:
             plugin._console_busy = False

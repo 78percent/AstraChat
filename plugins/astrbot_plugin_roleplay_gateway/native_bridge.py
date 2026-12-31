@@ -499,11 +499,15 @@ class NativeBridgeServer:
             packet["profile"] = "research"
         try:
             await self._write(connection, packet)
-            await asyncio.wait_for(asyncio.shield(pending), timeout=180)
-            binding.prepared[text] = request_id
+            status = await asyncio.wait_for(asyncio.shield(pending), timeout=180)
+            if status == "ready":
+                binding.prepared[text] = request_id
+            else:
+                binding.prepared.pop(text, None)
         except TimeoutError:
-            await self._write(connection, {"type": "cancel_voice", "request_id": request_id})
-            binding.prepared[text] = None  # No commit was submitted; text fallback is safe.
+            binding.prepared.pop(text, None)  # No commit was submitted; text fallback is safe.
+            if not connection.closed and self._connection is connection and not self._closing:
+                await self._write(connection, {"type": "cancel_voice", "request_id": request_id})
         except asyncio.CancelledError:
             if not connection.closed and self._connection is connection and not self._closing:
                 await self._write(connection, {"type": "cancel_voice", "request_id": request_id})
@@ -516,7 +520,7 @@ class NativeBridgeServer:
                 pending.exception()
 
     async def _send(self, connection, binding, item, text):
-        voice = text in binding.prepared
+        voice = binding.prepared.get(text) is not None
         estimated_host_now, deadline = self._validate_reply(connection, binding, item, text, voice=voice)
         request_id = uuid.uuid4().hex
         pending = asyncio.get_running_loop().create_future()
@@ -577,9 +581,10 @@ class NativeBridgeServer:
         completed = asyncio.get_running_loop().create_future()
         self._send_tasks.add(completed)
         try:
+            timeout = min(self.settings.send_timeout_seconds, 8.0)
             await self._write(connection, {'type': 'scheduled_send', 'request_id': run_id, 'task_id': task_id,
-                'room': peer, 'text': text, 'expires_at': time.time() + 8})
-            status = await asyncio.wait_for(asyncio.shield(pending), timeout=8)
+                'room': peer, 'text': text, 'expires_at': self._clock() + timeout})
+            status = await asyncio.wait_for(asyncio.shield(pending), timeout=timeout)
             if status == 'native_completed':
                 return ApiAccepted()
             if status == 'rejected':

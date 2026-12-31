@@ -27,6 +27,7 @@ from typing import Callable, TypeVar
 _T = TypeVar("_T")
 _NS_WHERE = "platform_id=? AND kind=? AND peer_id=? AND persona_id=?"
 _NS_COLUMNS = "platform_id,kind,peer_id,persona_id"
+MAX_BATCH_INPUTS = 32
 
 
 def _identifier(value: str) -> None:
@@ -303,7 +304,7 @@ class MemoryStore:
         _version(expected_epoch)
         _identifier(batch_id)
         _identifier(persona_revision)
-        if (not isinstance(inputs, tuple) or not 1 <= len(inputs) <= 32
+        if (not isinstance(inputs, tuple) or not 1 <= len(inputs) <= MAX_BATCH_INPUTS
                 or any(not isinstance(value, MemoryInput) for value in inputs)
                 or len({value.message_id for value in inputs}) != len(inputs)):
             raise ValueError("invalid_memory_inputs")

@@ -162,9 +162,14 @@ class RoleplayGateway(Star):
                     return None
                 raise ConfigurationError("neutral_stream_provider_missing")
             router._deepseek_provider = provider
-        provider = router.resolve()
-        self._check_stream_provider(provider, profile_models(self.config)[profile], profile)
-        return provider
+        try:
+            provider = router.resolve()
+            self._check_stream_provider(provider, profile_models(self.config)[profile], profile)
+            return provider
+        except Exception:
+            if allow_missing:
+                return None
+            raise
 
     def _profiles(self):
         from .model_profiles import ModelProfiles

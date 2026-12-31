@@ -27,6 +27,9 @@ def read_member_view(history_path, namespace):
     with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro', uri=True)) as db:
         where = 'platform_id=? AND kind=? AND peer_id=? AND persona_id=?'
         ns = db.execute(f'SELECT epoch FROM memory_namespaces WHERE {where}', namespace.values).fetchone()
+        if ns is None:
+            result['settings'] = {key: state.get(key, result['settings'].get(key)) for key in result['settings']}
+            return result
         records = db.execute(f'SELECT inputs_json FROM memory_turns WHERE {where} AND epoch=?', (*namespace.values, ns[0]))
         inputs = [MemoryInput(**item) for row in records for item in json.loads(row[0])]
     actual = {item.message_id: _fingerprint(item) for item in inputs}

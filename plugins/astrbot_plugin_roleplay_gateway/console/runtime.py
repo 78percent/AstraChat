@@ -14,13 +14,9 @@ def apply_runtime(plugin, config, native, persona, *, reset_adapters):
     vision = VisionSettings(**config.get('vision', {}))
     limits = reply_limits(config)
     service = plugin.native_service
+    replaced_lookup = None
     lookup = LookupSettings.from_mapping(config.get('online_lookup', {}))
-    if getattr(plugin, 'lookup_settings', lookup) != lookup:
-        if service is not None:
-            service.lookup = plugin._make_lookup()
-        plugin.lookup_settings = lookup
-        if plugin.native_server is not None:
-            plugin.native_server.research_enabled = lookup.enabled
+    first = None
     if service is not None:
         first = native.reply_pacing.validate_deadlines(
             first=limits.first_receipt_seconds,
@@ -28,10 +24,20 @@ def apply_runtime(plugin, config, native, persona, *, reset_adapters):
             total=limits.total_seconds,
             send_timeout=native.send_timeout_seconds,
         )
-
+    if getattr(plugin, 'lookup_settings', lookup) != lookup:
+        if service is not None:
+            replaced_lookup = getattr(service, 'lookup', None)
+            service.lookup = plugin._make_lookup()
+        plugin.lookup_settings = lookup
+        if plugin.native_server is not None:
+            plugin.native_server.research_enabled = lookup.enabled
+    if service is not None:
         if reset_adapters:
             # Pooled adapters retain the provider reference from before the edit.
             service._available.clear()
+            if hasattr(service, '_adapters'):
+                active = {id(getattr(item, 'adapter', None)) for item in getattr(service, '_attempts', ())}
+                service._adapters[:] = [adapter for adapter in service._adapters if id(adapter) in active]
         service.settings = native
         service.persona = persona
         service.context_budget = budget
@@ -45,4 +51,5 @@ def apply_runtime(plugin, config, native, persona, *, reset_adapters):
     if plugin.native_server is not None:
         plugin.native_server.settings = native
         plugin.native_server.image_enabled = vision.enabled
+    return replaced_lookup
 
