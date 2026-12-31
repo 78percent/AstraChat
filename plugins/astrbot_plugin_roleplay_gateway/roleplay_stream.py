@@ -505,12 +505,18 @@ class RoleplayStreamService(NeutralStreamService):
                         turn.result, goal, context_budget.reference_tokens, context_budget.message_overhead_tokens,
                         prior_state=turn.topic.state if turn.topic and turn.result.cached else None)
                     if reference:
+                        recent_turns = snapshot.turns[-4:] if snapshot.turns else ()
                         try:
-                            parts = build_prompt(self.persona, replace(snapshot, turns=(), summary=''), current,
-                                                 budget=replace(context_budget, example_tokens=0),
+                            parts = build_prompt(self.persona, replace(snapshot, turns=recent_turns, summary=''), current,
+                                                 budget=context_budget,
                                                  runtime_boundary=SYNTHESIS, reference_data=reference).parts
                         except ContextBudgetError:
-                            self._log('lookup_synthesis_failed', event, error_type='context_budget')
+                            try:
+                                parts = build_prompt(self.persona, replace(snapshot, turns=(), summary=''), current,
+                                                     budget=replace(context_budget, example_tokens=0),
+                                                     runtime_boundary=SYNTHESIS, reference_data=reference).parts
+                            except ContextBudgetError:
+                                self._log('lookup_synthesis_failed', event, error_type='context_budget')
                 return token, parts
             reference = bounded_reference(turn.result)
         if image_reference:

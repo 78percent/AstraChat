@@ -21,6 +21,7 @@ from scripts.configure_gateway import ConfigurationError, atomic_replace, config
 from scripts.console_data_bridge import BridgeError
 from scripts.console_export_snapshot import CONFIG
 from scripts.paths import ROOT
+from scripts.wechat.accounts.login_sessions import scan_wechat_contacts
 from scripts.wechat.native.bridge_core import BridgeSettings, BridgeError as NativeBridgeError
 
 
@@ -177,19 +178,57 @@ class ContactsController:
             params = parse_qs(query, keep_blank_values=True, strict_parsing=True)
         except ValueError:
             raise BridgeError("invalid_request", 400) from None
-        if set(params) - {"accountId"} or any(len(values) != 1 for values in params.values()):
+        if set(params) - {"accountId", "detect"} or any(len(values) != 1 for values in params.values()):
             raise BridgeError("invalid_request", 400)
+        detect_raw = params.get("detect", [None])[0]
+        if detect_raw not in (None, "", "0", "1", "true", "false"):
+            raise BridgeError("invalid_request", 400)
+        detect = detect_raw in ("1", "true")
         account_id = _account(params.get("accountId", [None])[0])
         if account_id is not None:
+            detection = None
+            if detect:
+                account = self.native._account(account_id)
+                scanned = scan_wechat_contacts(expected_self=account["self_id"])
+                for item in scanned.get("contacts", []):
+                    try:
+                        self.native.registry.observe(account_id, item["kind"], item["peer_id"], item["name"])
+                    except (ValueError, AttributeError):
+                        continue
+                detection = {"scanned": True, "found": len(scanned.get("contacts", [])), "reason": scanned.get("reason")}
             value = self.native.get(f"/api/native/accounts/{account_id}/conversations")
-            return {"contacts": [_managed_row(row) for row in value["conversations"] if row["registered"]],
-                    "discovered": [_managed_row(row) for row in value["conversations"] if not row["registered"]],
-                    "application": value["application"]}
+            result = {"contacts": [_managed_row(row) for row in value["conversations"] if row["registered"]],
+                      "discovered": [_managed_row(row) for row in value["conversations"] if not row["registered"]],
+                      "application": value["application"]}
+            if detection is not None:
+                result["detection"] = detection
+            return result
         with self.lock:
             value = self._legacy()
-            return {"contacts": list(value["rows"].values()),
-                    "discovered": self._discovered(value["rows"], value["config"]["native_self_id"]),
-                    "application": "configuration_conflict" if value["conflict"] else "saved"}
+            self_id = value["config"]["native_self_id"]
+            discovered_map = {(row["kind"], row["peerId"]): row
+                              for row in self._discovered(value["rows"], self_id)}
+            detection = None
+            if detect:
+                scanned = scan_wechat_contacts(expected_self=self_id)
+                for item in scanned.get("contacts", []):
+                    key = (item["kind"], item["peer_id"])
+                    if key in value["rows"] or item["peer_id"] == self_id:
+                        continue
+                    discovered_map.setdefault(key, {
+                        "id": _legacy_id(item["kind"], item["peer_id"]),
+                        "peerId": item["peer_id"],
+                        "name": item["name"],
+                        "kind": item["kind"],
+                        "enabled": False,
+                    })
+                detection = {"scanned": True, "found": len(scanned.get("contacts", [])), "reason": scanned.get("reason")}
+            result = {"contacts": list(value["rows"].values()),
+                      "discovered": list(discovered_map.values()),
+                      "application": "configuration_conflict" if value["conflict"] else "saved"}
+            if detection is not None:
+                result["detection"] = detection
+            return result
 
     def post(self, payload):
         if not isinstance(payload, dict) or set(payload) - _FIELDS or payload.get("op") not in ("register", "update", "remove"):

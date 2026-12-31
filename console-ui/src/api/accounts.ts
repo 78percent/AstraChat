@@ -68,6 +68,8 @@ const nativeErrors: Record<string, string> = {
   legacy_native_running: "原有微信机器人仍在运行，请先停止后再导入。",
   native_runtime_owned: "微信运行环境正被另一个实例占用，请先关闭后再试。",
   native_runtime_missing: "账号运行环境尚未就绪，请稍后重试。",
+  contact_cache_unavailable: "暂时无法读取微信联系人缓存，请确认微信已登录且版本受支持，或手动添加。",
+  expected_account_not_logged_in: "本机当前登录的微信与所选账号不一致，请切换微信账号后再检测。",
   native_container_unavailable: "无法连接机器人服务，请确认 Docker 正在运行。",
   native_container_operation_failed: "机器人服务启动或操作失败，请检查 Docker 状态后重试。",
   native_container_owner_mismatch: "机器人运行会话已变化，已中止操作，请刷新后重试。",

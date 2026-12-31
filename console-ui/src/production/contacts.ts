@@ -2,7 +2,8 @@ import { lookupNativeError } from '../api/accounts';
 import { parseJsonSafe, resolveErrorMessage } from '../api/http';
 import type { Contact } from './model';
 
-export type Contacts = { contacts: Contact[]; discovered: Contact[]; application?: string };
+export type ContactDetection = { scanned: boolean; found: number; reason?: string | null };
+export type Contacts = { contacts: Contact[]; discovered: Contact[]; application?: string; detection?: ContactDetection };
 export type ContactResult = {
   contact: Contact | null;
   application: string;
@@ -20,8 +21,11 @@ export type ContactChange = {
   enabled?: boolean;
 };
 
-async function request<T>(accountId: string | null, signal?: AbortSignal, change?: ContactChange): Promise<T> {
-  const query = accountId && !change ? '?' + new URLSearchParams({ accountId }) : '';
+async function request<T>(accountId: string | null, signal?: AbortSignal, change?: ContactChange, detect = false): Promise<T> {
+  const params = new URLSearchParams();
+  if (accountId && !change) params.set('accountId', accountId);
+  if (detect && !change) params.set('detect', '1');
+  const query = params.toString() ? '?' + params.toString() : '';
   let response: Response;
   let result: Record<string, unknown> | null;
   try {
@@ -54,4 +58,5 @@ async function request<T>(accountId: string | null, signal?: AbortSignal, change
 }
 
 export const readContacts = (accountId: string | null, signal: AbortSignal) => request<Contacts>(accountId, signal);
+export const detectContacts = (accountId: string | null, signal?: AbortSignal) => request<Contacts>(accountId, signal, undefined, true);
 export const writeContact = (accountId: string | null, change: ContactChange) => request<ContactResult>(accountId, undefined, change);

@@ -14,7 +14,7 @@ from .online_lookup import ChatSearchResponse, SearchUnavailable
 # The supplied Kouri documentation authorizes this host for search. Do not reuse
 # or mutate model_profiles.KOURI_BASE (the existing chat/vision route).
 KOURI_SEARCH_URL = "https://api.kourichat.com/v1/chat/completions"
-MAX_SEARCH_BODY_BYTES = 256 * 1024
+MAX_SEARCH_BODY_BYTES = 2 * 1024 * 1024
 
 
 def validate_search_key(value):
@@ -129,32 +129,72 @@ class _PreparedSearch:
                     if body.get("error"):
                         raise SearchUnavailable("search_upstream_error")
                 return body
-            choices = body.get("choices") if isinstance(body, dict) else None
-            if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            if not isinstance(body, dict):
                 raise SearchUnavailable("search_invalid_response")
-            message = choices[0].get("message")
-            if not isinstance(message, dict) or message.get("role") != "assistant":
+            if body.get("error"):
+                raise SearchUnavailable("search_upstream_error")
+            content = None
+            annotations = []
+            citations = []
+            choices = body.get("choices")
+            if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+                choice = choices[0]
+                if choice.get("finish_reason") == "content_filter":
+                    raise SearchUnavailable("search_endpoint_refused")
+                message = choice.get("message")
+                if isinstance(message, dict):
+                    role = message.get("role")
+                    if role is not None and role != "assistant":
+                        raise SearchUnavailable("search_invalid_response")
+                    if message.get("refusal"):
+                        raise SearchUnavailable("search_endpoint_refused")
+                    content = message.get("content")
+                    if isinstance(message.get("annotations"), list):
+                        annotations.extend(message["annotations"][:20])
+                    for field in ('citations', 'search_results'):
+                        items = message.get(field)
+                        if isinstance(items, list):
+                            citations.extend(items[:20])
+                elif isinstance(choice.get("text"), str):
+                    content = choice.get("text")
+                else:
+                    raise SearchUnavailable("search_invalid_response")
+            elif isinstance(body.get("output_text"), str) or isinstance(body.get("output"), list):
+                # Support OpenAI Responses API style search models.
+                if isinstance(body.get("output_text"), str):
+                    content = body["output_text"]
+                else:
+                    parts = []
+                    for item in body.get("output", [])[:32]:
+                        if not isinstance(item, dict):
+                            continue
+                        for block in item.get("content", [])[:32] if isinstance(item.get("content"), list) else ():
+                            if isinstance(block, dict):
+                                if isinstance(block.get("text"), str):
+                                    parts.append(block["text"])
+                                if isinstance(block.get("annotations"), list):
+                                    annotations.extend(block["annotations"][:20])
+                    content = "\n".join(parts)
+            else:
                 raise SearchUnavailable("search_invalid_response")
-            if message.get("refusal") or choices[0].get("finish_reason") == "content_filter":
-                raise SearchUnavailable("search_endpoint_refused")
-            content = message.get("content")
-            annotations = message.get("annotations")
             if isinstance(content, list):
-                content = "\n".join(part['text'] for part in content[:64]
-                                    if isinstance(part, dict) and part.get('type') in ('text', 'output_text')
-                                    and isinstance(part.get('text'), str))
+                parts = []
+                for part in content[:64]:
+                    if isinstance(part, str):
+                        parts.append(part)
+                    elif isinstance(part, dict) and isinstance(part.get('text'), str):
+                        if part.get('type') in (None, 'text', 'output_text'):
+                            parts.append(part['text'])
+                content = "\n".join(parts)
             if content is not None and not isinstance(content, str):
                 raise SearchUnavailable("search_invalid_response")
             # Optional source metadata varies by backend. A malformed optional
             # list must not discard otherwise usable answer text.
-            citations = []
-            for container in (message, body):
-                for field in ('citations', 'search_results'):
-                    items = container.get(field)
-                    if isinstance(items, list):
-                        citations.extend(items[:20])
-            return ChatSearchResponse(content or "", tuple(annotations[:20]) if isinstance(annotations, list) else (),
-                                      tuple(citations))
+            for field in ('citations', 'search_results'):
+                items = body.get(field)
+                if isinstance(items, list):
+                    citations.extend(items[:20])
+            return ChatSearchResponse(content or "", tuple(annotations[:20]), tuple(citations[:20]))
         except asyncio.CancelledError:
             raise
         except SearchUnavailable:

@@ -9,8 +9,9 @@ from .research_output import fit_bubble
 
 
 SYNTHESIS = (
-    '用当前角色自然的中文口吻回应发言者，只说聊天台词，不写动作或旁白。'
-    '结合原始任务和本轮追问，先给对方要的结果，再用具体资料解释。要求作选择或预测时，'
+    '必须严格保持当前人设卡里的性格、语气和说话习惯，用自然的微信口语回应发言者，只说聊天台词，不写动作或旁白。'
+    '把查到的资料消化后用自己的话讲出来，不要照搬搜索报告，不要使用任何 Markdown 格式（禁止 **加粗**、### 标题、- 列表、1. 编号、[1] 引用标记或网址）。'
+    '结合原始任务和本轮追问，先直接给对方要的结论，再用一两句自然的口语补充关键事实（时间、名称、数值等）。要求作选择或预测时，'
     '依据现有资料作出有理由的判断，用“我倾向于”等表述标明推断和不确定性，切勿当成已发生的事实。'
     '若只能回答一部分，给出能确定的部分并点明还缺什么。证据无关或不足时，说明具体缺口。'
     '资料来自检索服务，不声称阅读、核实过网页。uncited 表示没有可核对的来源。'
@@ -21,9 +22,26 @@ SYNTHESIS = (
 )
 
 
-def _clean(text):
+def _strip_markdown(text):
+    text = re.sub(r'\[([^\]]+)\]\((?:https?://|www\.)[^)]+\)', r'\1', text, flags=re.I)
     text = re.sub(r'(?:https?://|www\.)\S+', '', text, flags=re.I)
-    return ' '.join(''.join(ch for ch in text if ch.isprintable() or ch.isspace()).split()).strip(' |')
+    text = re.sub(r'\[(?:\d+(?:\s*[,，\-]\s*\d+)*)\]', '', text)
+    text = re.sub(r'```[\w-]*\n?', '', text)
+    text = re.sub(r'(?m)^\s{0,3}#{1,6}\s*', '', text)
+    text = re.sub(r'(?m)^\s*[-*•]\s+', '', text)
+    text = re.sub(r'\*\*([^*]+)\*\*', r'\1', text)
+    text = re.sub(r'__([^_]+)__', r'\1', text)
+    text = re.sub(r'`([^`]+)`', r'\1', text)
+    return text
+
+
+def _clean(text, *, preserve_lines=False):
+    text = _strip_markdown(text)
+    cleaned = ''.join(ch for ch in text if ch.isprintable() or ch in '\n\t ')
+    if preserve_lines:
+        lines = [' '.join(line.split()).strip(' |') for line in cleaned.splitlines()]
+        return '\n'.join(line for line in lines if line).strip()
+    return ' '.join(cleaned.split()).strip(' |')
 
 
 def _render_weather(fields):
@@ -111,24 +129,67 @@ def synthesis_reference(result, goal, token_limit, overhead, prior_state=None):
     return '', 0
 
 
-def compose(raw, passage_count):
-    """Validate the response envelope before sending any generated text."""
+def _extract_json_object(raw):
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if text.startswith('```'):
+        text = re.sub(r'^```(?:json)?\s*', '', text, flags=re.I)
+        text = re.sub(r'\s*```$', '', text)
     try:
-        obj = json.loads(raw)
+        obj = json.loads(text)
+        return obj if isinstance(obj, dict) else None
     except (ValueError, RecursionError):
+        pass
+    start = text.find('{')
+    end = text.rfind('}')
+    if 0 <= start < end:
+        try:
+            obj = json.loads(text[start:end + 1])
+            return obj if isinstance(obj, dict) else None
+        except (ValueError, RecursionError):
+            pass
+    return None
+
+
+def _truncate_answer(answer, limit=600):
+    if len(answer) <= limit:
+        return answer
+    return fit_bubble(answer, remaining=limit)
+
+
+def compose(raw, passage_count):
+    """Validate and gracefully normalize the synthesis response before sending."""
+    obj = _extract_json_object(raw)
+    if obj is None:
         return None
-    if not isinstance(obj, dict):
+    answer = obj.get('answer')
+    if not isinstance(answer, str):
         return None
-    answer, ids, coverage = obj.get('answer'), obj.get('evidence'), obj.get('coverage')
-    if not isinstance(answer, str) or coverage not in ('complete', 'partial', 'insufficient'):
+    coverage = obj.get('coverage')
+    if coverage not in ('complete', 'partial', 'insufficient'):
+        coverage = 'complete'
+    raw_ids = obj.get('evidence')
+    ids = []
+    if isinstance(raw_ids, list):
+        for item in raw_ids:
+            if type(item) is int and 1 <= item <= passage_count:
+                ids.append(item)
+            elif isinstance(item, str) and item.strip().isdigit():
+                val = int(item.strip())
+                if 1 <= val <= passage_count:
+                    ids.append(val)
+    if raw_ids is not None and not isinstance(raw_ids, list):
         return None
-    if not isinstance(ids, list) or len(ids) > passage_count or any(
-            type(i) is not int or not 1 <= i <= passage_count for i in ids):
+    if coverage != 'insufficient' and isinstance(raw_ids, list) and not ids and passage_count > 0:
+        if raw_ids:
+            # Explicit out-of-range/invalid evidence IDs indicate hallucinated citations.
+            return None
+    answer = _clean(answer, preserve_lines=True)
+    if not answer or not any(c.isalnum() for c in answer):
         return None
-    if coverage != 'insufficient' and not ids:
-        return None
-    answer = _clean(answer)
-    if not answer or len(answer) > 600 or not any(c.isalnum() for c in answer):
+    answer = _truncate_answer(answer, 600)
+    if not answer:
         return None
     return answer, 'synthesized' if coverage == 'complete' else coverage
 

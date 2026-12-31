@@ -323,9 +323,14 @@ class OnlineLookupService:
         sources, seen = [], set()
         source_list = []
         for annotation in reply.annotations[:20]:
-            if not isinstance(annotation, dict) or annotation.get('type') != 'url_citation':
+            if not isinstance(annotation, dict):
                 continue
-            citation = annotation.get('url_citation', annotation)
+            if annotation.get('type') == 'url_citation':
+                citation = annotation.get('url_citation', annotation)
+            elif annotation.get('url'):
+                citation = annotation
+            else:
+                continue
             if not isinstance(citation, dict):
                 continue
             url = _public_url(citation.get('url'))
@@ -386,7 +391,18 @@ class OnlineLookupService:
             if isinstance(raw, ChatSearchResponse):
                 return self._chat_search_result(raw)
             if isinstance(raw, dict):
-                raw = raw.get('results')
+                if isinstance(raw.get('results'), list):
+                    raw = raw.get('results')
+                elif isinstance(raw.get('web'), dict) and isinstance(raw['web'].get('results'), list):
+                    raw = raw['web'].get('results')
+                elif (isinstance(raw.get('data'), dict)
+                      and isinstance(raw['data'].get('webPages'), dict)
+                      and isinstance(raw['data']['webPages'].get('value'), list)):
+                    raw = raw['data']['webPages'].get('value')
+                elif isinstance(raw.get('items'), list):
+                    raw = raw.get('items')
+                else:
+                    raw = raw.get('results')
             if not isinstance(raw, list):
                 raise _LookupFailure('search_invalid_results')
             sources, seen = [], set()
@@ -396,7 +412,7 @@ class OnlineLookupService:
                 url = _public_url(item.get('url'))
                 if not url or url in seen:
                     continue
-                snippet = _text(item.get('snippet') or item.get('summary') or item.get('content'), 650)
+                snippet = _text(item.get('snippet') or item.get('summary') or item.get('content') or item.get('description'), 650)
                 if not snippet:
                     continue
                 sources.append(LookupSource(_text(item.get('title'), 100) or urlsplit(url).hostname, url, snippet))
