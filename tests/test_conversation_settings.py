@@ -1,5 +1,5 @@
 import unittest
-from plugins.astrbot_plugin_roleplay_gateway.console_admin import config_version
+from plugins.astrbot_plugin_roleplay_gateway.console.admin import config_version
 from plugins.astrbot_plugin_roleplay_gateway.conversation_settings import feature_settings
 
 

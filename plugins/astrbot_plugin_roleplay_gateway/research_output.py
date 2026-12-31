@@ -68,11 +68,13 @@ def fit_bubble(text: str, *, remaining: int, byte_limit: int | None = None,
         return ""
     if fits(text):
         return text + footer
-    end = 0
-    for index in range(1, len(text) + 1):
-        if not fits(text[:index] + "…"):
-            break
-        end = index
+    lo, hi, end = 0, len(text), 0
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if fits(text[:mid] + "…"):
+            end, lo = mid, mid + 1
+        else:
+            hi = mid - 1
     prefix = text[:end]
     # Prefer a complete sentence; an ellipsis makes a necessary truncation explicit.
     boundaries = list(re.finditer(r"[。！？!?；;]\s*|\n", prefix))

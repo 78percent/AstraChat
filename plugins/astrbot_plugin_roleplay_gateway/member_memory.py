@@ -5,7 +5,6 @@ messages; the empty owner denotes the group. Manual core summary is read only.
 """
 from __future__ import annotations
 
-from contextlib import closing
 from dataclasses import asdict, dataclass, replace
 import hashlib
 import json
@@ -77,65 +76,131 @@ class MemberMemoryStore:
         self.path = history.path.with_name(history.path.name + '.members.sqlite3')
         self._lock = threading.Lock()
         self._opened = False
+        self._conn: sqlite3.Connection | None = None
+
+    def _open_conn(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self.path, timeout=5, isolation_level=None, check_same_thread=False)
+        try:
+            db.row_factory = sqlite3.Row
+            db.execute('PRAGMA busy_timeout=5000')
+            db.execute('PRAGMA journal_mode=WAL')
+            db.execute('CREATE TABLE IF NOT EXISTS member_state (namespace TEXT PRIMARY KEY, payload TEXT NOT NULL)')
+            db.execute('ATTACH DATABASE ? AS history', (str(self.history.path.resolve()),))
+            return db
+        except BaseException:
+            db.close()
+            raise
+
+    def _db(self) -> sqlite3.Connection:
+        if not self._opened:
+            raise RuntimeError('member_memory_closed')
+        if self._conn is None:
+            self._conn = self._open_conn()
+        return self._conn
 
     async def open(self):
         def work():
-            with self._lock, closing(sqlite3.connect(self.path)) as db:
-                db.execute('CREATE TABLE IF NOT EXISTS member_state (namespace TEXT PRIMARY KEY, payload TEXT NOT NULL)')
-                db.commit()
+            with self._lock:
+                if self._conn is None:
+                    self._conn = self._open_conn()
                 self._opened = True
         await _offload(work)
 
     async def close(self):
-        with self._lock:
-            self._opened = False
+        def work():
+            with self._lock:
+                self._opened = False
+                if self._conn is not None:
+                    try:
+                        self._conn.close()
+                    finally:
+                        self._conn = None
+        await _offload(work)
 
     @staticmethod
-    def _history(db, namespace):
+    def _default_state(epoch=0):
+        return dict(enabled=False, interval=20, watermark=0, revision=0, last_error='',
+                    entries=[], exclusions=[], fingerprints={}, epoch=epoch, segmented=False, retry_after=0)
+
+    @staticmethod
+    def _history_row(db, namespace):
         where = 'platform_id=? AND kind=? AND peer_id=? AND persona_id=?'
-        row = db.execute(f'SELECT * FROM history.memory_namespaces WHERE {where}', namespace.values).fetchone()
-        turns = tuple(StoredTurn(r['sequence'], r['batch_id'], r['persona_revision'],
+        return db.execute(f'SELECT * FROM history.memory_namespaces WHERE {where}', namespace.values).fetchone()
+
+    @staticmethod
+    def _history_turns(db, namespace, epoch):
+        where = 'platform_id=? AND kind=? AND peer_id=? AND persona_id=?'
+        return tuple(StoredTurn(r['sequence'], r['batch_id'], r['persona_revision'],
             tuple(MemoryInput(**v) for v in json.loads(r['inputs_json'])),
             tuple(MemoryReply(**v) for v in json.loads(r['replies_json'])), bool(r['complete']))
             for r in db.execute(f'SELECT * FROM history.memory_turns WHERE {where} AND epoch=? ORDER BY sequence',
-                (*namespace.values, row['epoch'])))
-        return row, turns
+                (*namespace.values, epoch)))
 
-    async def _run(self, namespace, action):
+    @classmethod
+    def _history(cls, db, namespace):
+        row = cls._history_row(db, namespace)
+        if row is None:
+            return {'epoch': 0, 'last_sequence': 0, 'summary': '', 'summary_revision': 0}, ()
+        return row, cls._history_turns(db, namespace, row['epoch'])
+
+    @staticmethod
+    def _prune_entries(state, row, turns):
+        epoch = row['epoch']
+        if not state['entries'] and state['epoch'] == epoch:
+            return False
+        actual = {i.message_id: _fingerprint(i) for t in turns for i in t.inputs} if state['entries'] else {}
+        survivors = [e for e in state['entries'] if all(
+            actual.get(source) == state['fingerprints'].get(source) for source in e['sources'])]
+        if len(survivors) != len(state['entries']) or state['epoch'] != epoch:
+            state['entries'] = survivors
+            state['epoch'] = epoch
+            state['revision'] += 1
+            state['segmented'] = False
+            return True
+        return False
+
+    async def _run(self, namespace, action, *, read_only=False, need_turns=True):
         if not isinstance(namespace, Namespace):
             raise ValueError('invalid_memory_namespace')
-        await self.history.snapshot(namespace, limit=0)
+        if not read_only:
+            await self.history.snapshot(namespace, limit=0)
         def work():
             with self._lock:
-                if not self._opened:
-                    raise RuntimeError('member_memory_closed')
-                with closing(sqlite3.connect(self.path, timeout=5, isolation_level=None)) as db:
-                    db.row_factory = sqlite3.Row
-                    db.execute('ATTACH DATABASE ? AS history', (str(self.history.path.resolve()),))
-                    db.execute('BEGIN IMMEDIATE')
+                db = self._db()
+                key = json.dumps(namespace.values)
+                if read_only:
+                    db.execute('BEGIN')
                     try:
-                        key = json.dumps(namespace.values)
                         record = db.execute('SELECT payload FROM member_state WHERE namespace=?', (key,)).fetchone()
-                        row, turns = self._history(db, namespace)
-                        state = json.loads(record[0]) if record else dict(enabled=False, interval=20,
-                            watermark=0, revision=0, last_error='', entries=[], exclusions=[],
-                            fingerprints={}, epoch=row['epoch'], segmented=False, retry_after=0)
-                        actual = {i.message_id: _fingerprint(i) for t in turns for i in t.inputs}
-                        survivors = [e for e in state['entries'] if all(
-                            actual.get(source) == state['fingerprints'].get(source) for source in e['sources'])]
-                        if len(survivors) != len(state['entries']) or state['epoch'] != row['epoch']:
-                            state['entries'] = survivors
-                            state['epoch'] = row['epoch']
-                            state['revision'] += 1
-                            state['segmented'] = False
+                        row = self._history_row(db, namespace)
+                        if row is None:
+                            row = {'epoch': 0, 'last_sequence': 0, 'summary': '', 'summary_revision': 0}
+                        state = json.loads(record[0]) if record else self._default_state(row['epoch'])
+                        if need_turns or state['entries']:
+                            turns = self._history_turns(db, namespace, row['epoch']) if row['last_sequence'] > 0 else ()
+                            self._prune_entries(state, row, turns)
+                        else:
+                            turns = ()
                         result = action(state, row, turns)
-                        db.execute('INSERT OR REPLACE INTO member_state(namespace,payload) VALUES (?,?)',
-                            (key, json.dumps(state, ensure_ascii=False)))
                         db.commit()
                         return result
                     except BaseException:
                         db.rollback()
                         raise
+                db.execute('BEGIN IMMEDIATE')
+                try:
+                    record = db.execute('SELECT payload FROM member_state WHERE namespace=?', (key,)).fetchone()
+                    row, turns = self._history(db, namespace)
+                    state = json.loads(record[0]) if record else self._default_state(row['epoch'])
+                    self._prune_entries(state, row, turns)
+                    result = action(state, row, turns)
+                    db.execute('INSERT OR REPLACE INTO member_state(namespace,payload) VALUES (?,?)',
+                        (key, json.dumps(state, ensure_ascii=False)))
+                    db.commit()
+                    return result
+                except BaseException:
+                    db.rollback()
+                    raise
         return await _offload(work)
 
     @staticmethod
@@ -144,7 +209,44 @@ class MemberMemoryStore:
             sum(t.complete for t in turns if t.sequence > state['watermark']), state['revision'], state['last_error'])
 
     async def settings(self, namespace):
-        return await self._run(namespace, lambda s, r, ts: self._settings(s, ts))
+        if not isinstance(namespace, Namespace):
+            raise ValueError('invalid_memory_namespace')
+        def work():
+            with self._lock:
+                db = self._db()
+                key = json.dumps(namespace.values)
+                db.execute('BEGIN')
+                try:
+                    record = db.execute('SELECT payload FROM member_state WHERE namespace=?', (key,)).fetchone()
+                    row = self._history_row(db, namespace)
+                    epoch = row['epoch'] if row is not None else 0
+                    state = json.loads(record[0]) if record else self._default_state(epoch)
+                    if state['entries']:
+                        effective_row = row if row is not None else {'epoch': 0, 'last_sequence': 0}
+                        turns = (self._history_turns(db, namespace, epoch)
+                                 if row is not None and row['last_sequence'] > 0 else ())
+                        self._prune_entries(state, effective_row, turns)
+                        result = self._settings(state, turns)
+                    else:
+                        if row is not None and row['last_sequence'] > state['watermark']:
+                            where = 'platform_id=? AND kind=? AND peer_id=? AND persona_id=?'
+                            pending_count = db.execute(
+                                f'SELECT COUNT(*) FROM history.memory_turns WHERE {where} AND epoch=? AND sequence>? AND complete=1',
+                                (*namespace.values, epoch, state['watermark']),
+                            ).fetchone()[0]
+                        else:
+                            pending_count = 0
+                        if state['epoch'] != epoch:
+                            state['epoch'] = epoch
+                            state['revision'] += 1
+                        result = MemorySettings(state['enabled'], state['interval'], state['watermark'],
+                                                pending_count, state['revision'], state['last_error'])
+                    db.commit()
+                    return result
+                except BaseException:
+                    db.rollback()
+                    raise
+        return await _offload(work)
 
     async def configure(self, namespace, *, enabled, interval=20, expected_revision=None):
         if type(enabled) is not bool or type(interval) is not int or not 1 <= interval <= 100000:
@@ -163,7 +265,7 @@ class MemberMemoryStore:
 
     async def list_entries(self, namespace, owner_id=None):
         return await self._run(namespace, lambda s, r, ts: tuple(_entry(e) for e in s['entries']
-            if owner_id is None or e['owner_id'] == owner_id))
+            if owner_id is None or e['owner_id'] == owner_id), read_only=True, need_turns=False)
 
     async def recall(self, namespace, current, token_budget):
         if type(token_budget) is not int or token_budget < 0:
@@ -217,40 +319,47 @@ class MemberMemoryStore:
                 return estimate_tokens(json.dumps(dict(summary=summary,
                     entries=[asdict(e) for e in entries], turns=[asdict(t) for t in turns]), ensure_ascii=False))
             first = clean_turns[:1]
-            if payload_cost('', (), first) > token_budget:
+            base_first_cost = payload_cost('', (), first)
+            if base_first_cost > token_budget:
                 raise ValueError('summary_turn_exceeds_budget')
             # Context is a read-only projection: reserve room for real new history
             # before selecting old entries/summary. Omitted saved data stays intact.
             owners = {i.sender_id for t in clean_turns for i in t.inputs}
             candidates = tuple(_entry(e) for e in s['entries'] if not e['owner_id'] or e['owner_id'] in owners)
             candidates = tuple(sorted(candidates, key=lambda e: (bool(e.owner_id), -e.confirmed_at, e.id)))
-            context_allowance = min(token_budget // 3,
-                token_budget - payload_cost('', (), first))
+            context_allowance = min(token_budget // 3, token_budget - base_first_cost)
             summary_allowance = context_allowance // 2 if candidates else context_allowance
             summary, lo, hi = '', 0, len(r['summary'])
             while lo <= hi:
                 mid = (lo + hi) // 2
                 trial = r['summary'][:mid]
-                if payload_cost(trial, (), first) - payload_cost('', (), first) <= summary_allowance:
+                if payload_cost(trial, (), first) - base_first_cost <= summary_allowance:
                     summary, lo = trial, mid + 1
                 else:
                     hi = mid - 1
             entries = []
+            used_context = payload_cost(summary, (), first) - base_first_cost
             for entry in candidates:
-                trial = (*entries, entry)
-                if payload_cost(summary, trial, first) - payload_cost('', (), first) <= context_allowance:
+                item_cost = estimate_tokens(json.dumps(asdict(entry), ensure_ascii=False) + ', ')
+                if used_context + item_cost <= context_allowance:
                     entries.append(entry)
+                    used_context += item_cost
             entries = tuple(entries)
             selected = []
+            used_total = payload_cost(summary, entries, ())
             for clean in clean_turns:
-                if payload_cost(summary, entries, (*selected, clean)) > token_budget:
+                turn_cost = estimate_tokens(json.dumps(asdict(clean), ensure_ascii=False) + ', ')
+                if selected and used_total + turn_cost > token_budget:
+                    break
+                if not selected and payload_cost(summary, entries, (clean,)) > token_budget:
                     break
                 selected.append(clean)
+                used_total += turn_cost
             fingerprints = tuple((i.message_id, _fingerprint(i)) for t in selected for i in t.inputs)
             return SummaryInput(namespace, r['epoch'], r['summary_revision'], s['revision'], s['watermark'],
                 selected[-1].sequence, tuple(selected), entries, summary, sum(t.complete for t in selected),
                 fingerprints, pending[-1].sequence)
-        return await self._run(namespace, action)
+        return await self._run(namespace, action, read_only=True)
 
     async def apply_summary(self, snapshot, updates):
         if not isinstance(snapshot, SummaryInput) or not isinstance(updates, (list, tuple)) or len(updates) > 256:

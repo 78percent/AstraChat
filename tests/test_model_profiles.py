@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 from plugins.astrbot_plugin_roleplay_gateway import model_profiles as profiles
 from plugins.astrbot_plugin_roleplay_gateway.provider_gate import ProviderAttemptError
-from plugins.astrbot_plugin_roleplay_gateway.console_admin import config_version
+from plugins.astrbot_plugin_roleplay_gateway.console.admin import config_version
 
 
 def provider(profile='kouri', model='gemini-4-argon'):
@@ -201,7 +201,7 @@ class SwitchTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(f.plugin._console_busy)
 
     async def test_failed_write_restores_active_profile_and_model(self):
-        from plugins.astrbot_plugin_roleplay_gateway import console_admin
+        from plugins.astrbot_plugin_roleplay_gateway.console import admin as console_admin
         f = self.fixture
         before = json.loads(f.path.read_text(encoding='utf-8'))
         writer = console_admin.atomic_json

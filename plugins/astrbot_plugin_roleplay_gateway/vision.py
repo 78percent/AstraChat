@@ -6,8 +6,13 @@ import base64
 from dataclasses import dataclass, field
 from io import BytesIO
 import json
+import logging
+import threading
 from typing import Callable, Sequence
 import warnings
+
+logger = logging.getLogger(__name__)
+_WARNINGS_LOCK = threading.Lock()
 
 from .model_profiles import check_provider, model_id
 
@@ -73,7 +78,7 @@ def validate_image_bytes(data: bytes, *, max_bytes=MAX_IMAGE_BYTES) -> str:
     except ImportError:
         raise ValueError('vision_decoder_unavailable') from None
     try:
-        with warnings.catch_warnings():
+        with _WARNINGS_LOCK, warnings.catch_warnings():
             warnings.simplefilter('error', Image.DecompressionBombWarning)
             with Image.open(BytesIO(data)) as image:
                 mime = {'PNG': 'image/png', 'JPEG': 'image/jpeg', 'WEBP': 'image/webp',
@@ -125,7 +130,7 @@ class VisionAdapter:
             try:
                 if len(accepted) >= self.max_images:
                     raise ValueError('vision_image_limit')
-                mime = validate_image_bytes(image.data, max_bytes=self.max_image_bytes)
+                mime = await asyncio.to_thread(validate_image_bytes, image.data, max_bytes=self.max_image_bytes)
                 if total + len(image.data) > self.max_batch_bytes:
                     raise ValueError('vision_batch_limit')
                 total += len(image.data)
@@ -160,7 +165,15 @@ class VisionAdapter:
                 raise ValueError('vision_response_invalid')
             return VisionResult(description.strip(), tuple(image.source for image, _ in accepted), tuple(failures))
         except Exception as error:
-            reason = 'vision_response_invalid' if isinstance(error, ValueError) and str(error) == 'vision_response_invalid' else 'vision_request_failed'
+            if isinstance(error, TimeoutError) or type(error).__name__ in {
+                'APITimeoutError', 'ReadTimeout', 'ConnectTimeout', 'TimeoutException',
+            }:
+                reason = 'vision_timeout'
+            elif isinstance(error, ValueError) and str(error) == 'vision_response_invalid':
+                reason = 'vision_response_invalid'
+            else:
+                reason = 'vision_request_failed'
+            logger.warning("vision describe failed: %s (%s)", reason, type(error).__name__)
             return VisionResult(failures=tuple(failures) + tuple(VisionFailure(image.source, reason) for image, _ in accepted))
         finally:
             if provider is not None:

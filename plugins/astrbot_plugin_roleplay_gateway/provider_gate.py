@@ -36,6 +36,7 @@ from dataclasses import dataclass
 import inspect
 import json
 import math
+import re
 import sys
 from types import SimpleNamespace
 from typing import Any
@@ -44,6 +45,27 @@ from urllib.parse import urlsplit
 ASTRBOT_VERSION = "4.29.1"
 OPENAI_VERSION = "3.33.0"
 PROVIDER_TYPE = "openai_chat_completion"
+
+
+_VERSION_RE = re.compile(r"([0-9]+)\.([0-9]+)(?:\.([0-9]+))?(?:[A-Za-z0-9._+-]{0,32})?")
+
+
+def _parse_version(raw: str) -> tuple[int, int, int] | None:
+    if not isinstance(raw, str):
+        return None
+    match = _VERSION_RE.fullmatch(raw)
+    if match is None:
+        return None
+    major, minor, patch = match.groups()
+    return (int(major), int(minor), int(patch) if patch is not None else 0)
+
+
+def _compatible_runtime_versions(astrbot_ver: str, openai_ver: str) -> bool:
+    av = _parse_version(astrbot_ver)
+    ov = _parse_version(openai_ver)
+    if av is None or ov is None:
+        return False
+    return (4, 29, 0) <= av < (5, 0, 0) and (3, 33, 0) <= ov < (4, 0, 0)
 
 
 class AdapterUnavailable(RuntimeError):
@@ -323,7 +345,7 @@ class FailFastOpenAI:
     def _snapshot_checked(self, *, request_timeout: float | None = None):
         version, sdk_version, provider_class, client_class = _runtime_contract()
         p = self.provider
-        if version != ASTRBOT_VERSION or sdk_version != OPENAI_VERSION:
+        if not _compatible_runtime_versions(version, sdk_version):
             raise AdapterUnavailable("unsupported_runtime_version")
         if type(p) is not provider_class or type(p.client) is not client_class:
             raise AdapterUnavailable("unsupported_provider_type")
@@ -353,9 +375,10 @@ class FailFastOpenAI:
             raise AdapterUnavailable("sdk_retry_must_be_disabled")
         # AstrBot always injects this exact default User-Agent. Other header
         # overrides can replace authorization or SDK response semantics.
-        default_headers = {"User-Agent": f"astrbot/{ASTRBOT_VERSION}"}
+        default_headers = {"User-Agent": f"astrbot/{version}"}
+        allowed_headers = ({}, default_headers, {"User-Agent": f"astrbot/{ASTRBOT_VERSION}"})
         if (config.get("custom_headers")
-                or any(value not in ({}, default_headers) for value in (
+                or any(value not in allowed_headers for value in (
                     p.request_headers, p.custom_headers, getattr(p.client, "_custom_headers", {})
                 ))
                 or getattr(p.client, "_custom_query", {})):

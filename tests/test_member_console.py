@@ -3,8 +3,8 @@ import json
 from types import SimpleNamespace
 import unittest
 from test_member_memory import MemberMemoryTests
-from plugins.astrbot_plugin_roleplay_gateway.console_admin import ConsoleAdmin
-from plugins.astrbot_plugin_roleplay_gateway.console_member_memory import read_member_view
+from plugins.astrbot_plugin_roleplay_gateway.console.admin import ConsoleAdmin
+from plugins.astrbot_plugin_roleplay_gateway.console.member_memory import read_member_view
 
 
 class MemberConsoleTests(unittest.IsolatedAsyncioTestCase):

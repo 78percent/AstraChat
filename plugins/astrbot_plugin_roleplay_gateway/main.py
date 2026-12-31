@@ -6,6 +6,7 @@ import asyncio
 import inspect
 import json
 import os
+import re
 import tempfile
 import time
 import uuid
@@ -210,8 +211,12 @@ class RoleplayGateway(Star):
         try:
             await admin.start()
             self.console_admin = admin
-        except Exception:
-            self._emit({'component': 'roleplay_gateway', 'code': 'console_unavailable'})
+        except Exception as error:
+            reason = str(error) if isinstance(error, (ValueError, RuntimeError)) and re.fullmatch(r"[a-z_]{1,100}", str(error)) else ""
+            self._emit({'component': 'roleplay_gateway', 'code': 'console_unavailable',
+                        'error_type': type(error).__name__, **({'reason': reason} if reason else {})})
+            suffix = f": {reason}" if reason else ""
+            logger.warning(f"console unavailable ({type(error).__name__}){suffix}")
 
     @filter.on_astrbot_loaded()
     async def on_astrbot_loaded(self) -> None:
@@ -355,8 +360,12 @@ class RoleplayGateway(Star):
                         await service.close()
                 except Exception:
                     cleanup_failed = True
+            reason = str(error) if isinstance(error, (ConfigurationError, ValueError)) and re.fullmatch(r"[a-z_]{1,100}", str(error)) else ""
             self._emit({"component": "roleplay_gateway", "code": "native_initialization_failed",
-                        "error_type": type(error).__name__, "cleanup_failed": cleanup_failed})
+                        "error_type": type(error).__name__, "cleanup_failed": cleanup_failed,
+                        **({"reason": reason} if reason else {})})
+            suffix = f": {reason}" if reason else ""
+            logger.warning(f"native initialization failed ({type(error).__name__}){suffix}")
             if isinstance(error, asyncio.CancelledError):
                 raise
 

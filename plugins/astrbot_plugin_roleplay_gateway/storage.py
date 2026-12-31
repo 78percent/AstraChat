@@ -20,3 +20,22 @@ def atomic_json(path, value):
         if temporary and os.path.exists(temporary):
             os.unlink(temporary)
 
+
+def prune_backups(directory, *, keep=20):
+    root = Path(directory)
+    if keep < 0 or not root.is_dir():
+        return
+    entries = []
+    for p in root.glob('*.json'):
+        try:
+            if p.is_file():
+                entries.append((p.stat().st_mtime_ns, p.name, p))
+        except OSError:
+            continue
+    entries.sort(reverse=True)
+    for _, _, stale in entries[keep:]:
+        try:
+            stale.unlink()
+        except OSError:
+            pass
+

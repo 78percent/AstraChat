@@ -18,7 +18,7 @@ from scripts.console_export_snapshot import export_snapshot, CONFIG, NATIVE_STOR
 from scripts.console_offline_admin import execute_offline
 from scripts.console_container_snapshot import collect
 from scripts.console_data_bridge import BridgeError, request_args
-from plugins.astrbot_plugin_roleplay_gateway.console_admin import atomic_json
+from plugins.astrbot_plugin_roleplay_gateway.console.admin import atomic_json
 from plugins.astrbot_plugin_roleplay_gateway.reply_pacing import ReplyPacing
 from plugins.astrbot_plugin_roleplay_gateway.memory_store import MemoryStore, Namespace, MemoryInput, MemoryReply
 

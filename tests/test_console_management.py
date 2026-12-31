@@ -14,13 +14,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'scripts'))
 from plugins.astrbot_plugin_roleplay_gateway.memory_store import MemoryStore, MemoryInput, MemoryReply, Namespace
-from plugins.astrbot_plugin_roleplay_gateway.console_admin import ConsoleAdmin, config_version
+from plugins.astrbot_plugin_roleplay_gateway.console.admin import ConsoleAdmin, config_version
 from plugins.astrbot_plugin_roleplay_gateway.roleplay_stream import RoleplayStreamService
 from plugins.astrbot_plugin_roleplay_gateway.context_budget import build_prompt
 from plugins.astrbot_plugin_roleplay_gateway.persona import PersonaSnapshot
 from plugins.astrbot_plugin_roleplay_gateway.provider_gate import SpeakerInput
 import console_launcher_control as launcher
-from plugins.astrbot_plugin_roleplay_gateway import console_admin
+from plugins.astrbot_plugin_roleplay_gateway.console import admin as console_admin
 from plugins.astrbot_plugin_roleplay_gateway.native_settings import settings_from_config as native_settings
 from plugins.astrbot_plugin_roleplay_gateway.reply_pacing import ReplyPacing
 from plugins.astrbot_plugin_roleplay_gateway.stream_reply import ReplyLimits

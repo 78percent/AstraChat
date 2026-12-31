@@ -92,11 +92,12 @@ class ConsoleFeatures:
                 await asyncio.gather(generation, return_exceptions=True)
 
     def persist(self, *, changed=False):
-        from ..storage import atomic_json
+        from ..storage import atomic_json, prune_backups
         if changed and self.path.is_file():
             previous = json.loads(self.path.read_text(encoding='utf-8'))
             backup = self.path.parent / 'console-feature-backups' / (uuid.uuid4().hex + '.json')
             atomic_json(backup, previous)
+            prune_backups(backup.parent)
         if changed:
             self.state['revision'] += 1
         atomic_json(self.path, self.state)
@@ -394,9 +395,10 @@ class ConsoleFeatures:
                 await self.run_due()
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as error:
                 # Static diagnostics only. Keep the scheduler inspectable after I/O failure.
-                self.plugin._emit({'component': 'console_scheduler', 'code': 'tick_failed'})
+                self.plugin._emit({'component': 'console_scheduler', 'code': 'tick_failed',
+                                   'error_type': type(error).__name__})
             try:
                 await asyncio.wait_for(self.closed.wait(), 1)
             except TimeoutError:

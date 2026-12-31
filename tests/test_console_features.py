@@ -7,7 +7,7 @@ from types import SimpleNamespace as Obj
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from plugins.astrbot_plugin_roleplay_gateway.console_features import ConsoleFeatures, CHINA
+from plugins.astrbot_plugin_roleplay_gateway.console.features import ConsoleFeatures, CHINA
 from plugins.astrbot_plugin_roleplay_gateway.worldbook import validate_entries, select_entries
 from plugins.astrbot_plugin_roleplay_gateway.context_budget import build_prompt
 from plugins.astrbot_plugin_roleplay_gateway.provider_gate import SpeakerInput, assemble_messages

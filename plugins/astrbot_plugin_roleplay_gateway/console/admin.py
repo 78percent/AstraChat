@@ -9,10 +9,13 @@ import copy
 import hashlib
 import hmac
 import json
+import logging
 import math
 from pathlib import Path
 import re
 import uuid
+
+logger = logging.getLogger(__name__)
 
 from ..memory_store import Namespace, MemorySnapshot
 from ..persona import load_persona
@@ -22,7 +25,7 @@ from ..roleplay_stream import ROLEPLAY_BOUNDARY
 from ..native_settings import settings_from_config as native_settings
 from ..model_profiles import selected, profile_models, model_id, profile_name, public_profiles
 from ..conversation_settings import feature_settings
-from ..storage import atomic_json
+from ..storage import atomic_json, prune_backups
 from .runtime import apply_runtime
 from .personas import list_personas
 from .search_settings import apply_endpoint, save_search_key
@@ -116,7 +119,8 @@ class ConsoleAdmin:
             if not re.fullmatch('[a-z_]{1,100}', code):
                 code = 'invalid_request'
             return web.json_response({'ok': False, 'error': code}, status=409 if code == 'revision_conflict' else 400)
-        except Exception:
+        except Exception as exc:
+            logger.warning("console_admin request failed: %s", type(exc).__name__)
             return web.json_response({'ok': False, 'error': 'management_failed'}, status=503)
 
     async def execute(self, payload):
@@ -151,7 +155,10 @@ class ConsoleAdmin:
             result = await adapter.describe([ImageAttachment(ImageSource('probe', 'probe', 'probe', 'probe'), data.getvalue())],
                                             '请简短说出图片的主要颜色。')
             if not result.text or result.failures:
-                raise ValueError('vision_test_failed')
+                reason = result.failures[0].reason if result.failures else 'vision_test_failed'
+                if not isinstance(reason, str) or not re.fullmatch('[a-z_]{1,100}', reason):
+                    reason = 'vision_test_failed'
+                raise ValueError(reason)
             return {'ok': True, 'model': model, 'description': result.text}
         if op in ('model_key', 'model_test'):
             router = self.plugin._profiles()
@@ -310,6 +317,7 @@ class ConsoleAdmin:
                 raise ValueError('revision_conflict')
             backup = self.data / 'plugin_data/astrbot_plugin_roleplay_gateway/console-config-backups' / (uuid.uuid4().hex + '.json')
             atomic_json(backup, disk)
+            prune_backups(backup.parent)
             atomic_json(path, config)
             written = True
             plugin.config.clear()

@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import base64
 from collections import OrderedDict
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, fields, replace
 import ipaddress
 import json
@@ -163,6 +164,7 @@ class OnlineLookupService:
             raise ValueError('invalid_lookup_service')
         self.settings, self.search = settings, search
         self._session_factory = session_factory
+        self._http_session = None
         self._cache: OrderedDict[tuple[str, LookupPlan, tuple[str, ...]], tuple[float, LookupResult]] = OrderedDict()
         self._jobs: set[asyncio.Task] = set()
         self._closed = self._blocked = False
@@ -268,12 +270,26 @@ class OnlineLookupService:
                 self._cache.popitem(last=False)
         return result
 
-    def _session(self, timeout_seconds):
+    @asynccontextmanager
+    async def _session(self, timeout_seconds):
+        if self._closed:
+            raise _LookupFailure('lookup_unavailable')
         if self._session_factory is not None:
-            return self._session_factory()
+            async with self._session_factory() as session:
+                yield session
+            return
         import aiohttp
-        return aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout_seconds),
-                                     trust_env=False)
+        if self._http_session is None or self._http_session.closed:
+            self._http_session = aiohttp.ClientSession(trust_env=False)
+        timeout = aiohttp.ClientTimeout(total=timeout_seconds)
+        base = self._http_session
+
+        class _TimedSession:
+            def get(self, url, **kwargs):
+                kwargs.setdefault('timeout', timeout)
+                return base.get(url, **kwargs)
+
+        yield _TimedSession()
 
     async def _json(self, session, url, *, params=None, optional=False):
         parsed = urlsplit(url)
@@ -564,8 +580,13 @@ class OnlineLookupService:
         for task in jobs:
             if not task.done():
                 task.cancel()
-        if jobs:
-            _, pending = await asyncio.wait(jobs,timeout=.3)
-            if pending:
-                self._blocked = True
-                raise RuntimeError('lookup_cleanup_unsettled')
+        try:
+            if jobs:
+                _, pending = await asyncio.wait(jobs, timeout=.3)
+                if pending:
+                    self._blocked = True
+                    raise RuntimeError('lookup_cleanup_unsettled')
+        finally:
+            if self._http_session is not None:
+                session, self._http_session = self._http_session, None
+                await session.close()

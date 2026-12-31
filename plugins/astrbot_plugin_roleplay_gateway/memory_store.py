@@ -291,6 +291,18 @@ class MemoryStore:
         def work() -> MemorySnapshot:
             with self._lock:
                 db = self._db()
+                db.execute("BEGIN")
+                try:
+                    row = db.execute(f"SELECT * FROM memory_namespaces WHERE {_NS_WHERE}",
+                                     namespace.values).fetchone()
+                    if row is not None:
+                        snap = self._snapshot(db, namespace, row, limit)
+                        db.commit()
+                        return snap
+                    db.commit()
+                except BaseException:
+                    db.rollback()
+                    raise
                 with _transaction(db):
                     row = self._ensure(db, namespace)
                     return self._snapshot(db, namespace, row, limit)

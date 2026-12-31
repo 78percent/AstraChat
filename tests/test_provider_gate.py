@@ -115,7 +115,7 @@ class FakeClient:
         return await self.backend.create(self, kwargs)
 
     def with_options(self, *, api_key, max_retries, set_default_headers, base_url, timeout=None):
-        assert set_default_headers == {"User-Agent": f"astrbot/{pg.ASTRBOT_VERSION}"}
+        assert len(set_default_headers) == 1 and set_default_headers.get("User-Agent", "").startswith("astrbot/4.")
         return FakeClient(self.backend, api_key=api_key, max_retries=max_retries, base_url=base_url,
                           timeout=self.timeout if timeout is None else timeout)
 
@@ -400,7 +400,7 @@ class ProviderGateTests(unittest.IsolatedAsyncioTestCase):
             mutate(candidate)
             with self.assertRaises(pg.AdapterUnavailable):
                 pg.FailFastOpenAI(candidate)
-        for versions in [("4.29.2", pg.OPENAI_VERSION), (pg.ASTRBOT_VERSION, "3.34.0")]:
+        for versions in [("5.0.0", pg.OPENAI_VERSION), (pg.ASTRBOT_VERSION, "4.0.0")]:
             with patch.object(pg, "_runtime_contract", return_value=(*versions, FakeProvider, FakeClient)):
                 with self.assertRaisesRegex(pg.AdapterUnavailable, "unsupported_runtime_version"):
                     pg.FailFastOpenAI(self.provider)
