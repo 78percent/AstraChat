@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useAccountApi } from '../api/account-scope';
+import { assetUrl } from '../api/http';
 import { clearLiveCache, mergeOlder, type LiveBootstrap, type LiveDetail, type LiveSession } from '../api/live-data';
-import { memoryAction } from '../pages/context/conversation';
+import { memoryAction } from './conversation';
 import { useAlive, useResource } from './hooks';
 import { ContactDirectory, useDirectory } from './ContactDirectory';
-import { contactKey, resultNotice, sessionForContact, type Contact, type Page } from './model';
+import { contactKey, resultFeedback, resultNotice, sessionForContact, type Contact, type Page } from './model';
 import { useFeedback, Empty, Icon, Notice } from './ui';
 import { ContextHistory, CoreMemory, ContextOperations, MemoryWorkspace } from './Memory';
 import { Worldbook } from './Worldbook';
@@ -58,8 +59,8 @@ export function ReadingSelect({ label, choices, value, onChange, disabled = fals
   </details>;
 }
 
-export function ContextWorkspace({ page, data, peerId, kind, refresh, manageContactsRequest = 0 }: {
-  page: Page; data: LiveBootstrap | null; peerId: string | null; kind: string | null; refresh: () => void; manageContactsRequest?: number;
+export function ContextWorkspace({ page, data, peerId, kind, refresh, manageContactsRequest = 0, onManageContactsHandled }: {
+  page: Page; data: LiveBootstrap | null; peerId: string | null; kind: string | null; refresh: () => void; manageContactsRequest?: number; onManageContactsHandled?: () => void;
 }) {
   const { accountId } = useAccountApi();
   const readOnly = data?.readOnly ?? true;
@@ -85,25 +86,27 @@ export function ContextWorkspace({ page, data, peerId, kind, refresh, manageCont
   return <>
     <div className="cx-context-layout context-fidelity" data-directory-collapsed={collapsed}>
       <div className="cx-directory-toggle-anchor"><button type="button" className="cx-directory-collapse-button" aria-controls="cx-directory" aria-expanded={!collapsed} aria-label={collapsed ? '展开通讯录' : '收起通讯录'} title={collapsed ? '展开通讯录' : '收起通讯录'} onClick={() => setCollapsed(!collapsed)}><Icon name="previous" /></button></div>
-      <ContactDirectory directory={directory} selected={selected} select={contact => setSelectedKey(contactKey(contact))} collapsed={collapsed} manageContactsRequest={manageContactsRequest} />
+      <ContactDirectory directory={directory} selected={selected} select={contact => setSelectedKey(contactKey(contact))} collapsed={collapsed} manageContactsRequest={manageContactsRequest} onManageContactsHandled={onManageContactsHandled} />
       <div className="cx-route-content" id="cx-route-content">
         <Notice error={directory.writeError || directory.error} retry={() => void directory.refresh()} />
         
         {selected ? page === 'worldbook'
           ? <Worldbook key={JSON.stringify([accountId, contactKey(selected), worldbookPersona])} contact={selected} personaId={worldbookPersona} readOnly={readOnly} scopeControl={scopeControl} />
-          : <Conversation key={JSON.stringify([accountId, contactKey(selected), persona, session?.id])} page={page} contact={selected} session={session} personaName={personaName} readOnly={readOnly} scopeControl={scopeControl} />
+          : <Conversation key={JSON.stringify([accountId, contactKey(selected), persona, session?.id])} page={page} contact={selected} session={session} personaName={personaName} readOnly={readOnly} scopeControl={scopeControl} refreshBootstrap={refresh} />
           : <Empty>{directory.loading ? '读取通讯录…' : '还没有联系人或群聊'}</Empty>}
       </div>
     </div>
-    <figure className="cx-reading-figure" aria-hidden="true"><img className="cx-reading-art" src={'/visual/ui-art/' + illustration} alt="" draggable="false" width="192" height="192" /></figure>
+    <figure className="cx-reading-figure" aria-hidden="true"><img className="cx-reading-art" src={assetUrl('visual/ui-art/' + illustration)} alt="" draggable="false" width="192" height="192" /></figure>
   </>;
 }
 
-function Conversation({ page, contact, session, personaName, readOnly, scopeControl }: {
-  page: Page; contact: Contact; session?: LiveSession; personaName: string; readOnly: boolean; scopeControl: ReactNode;
+function Conversation({ page, contact, session, personaName, readOnly, scopeControl, refreshBootstrap }: {
+  page: Page; contact: Contact; session?: LiveSession; personaName: string; readOnly: boolean; scopeControl: ReactNode; refreshBootstrap: () => void;
 }) {
   const { readLive, writeControl } = useAccountApi();
   const alive = useAlive();
+  const actionController = useRef<AbortController | null>(null);
+  useEffect(() => () => { actionController.current?.abort(); }, []);
   // Missing sessions stay missing: viewing a disabled/historical peer must not register or enable it.
   const load = useCallback((signal: AbortSignal) => session
     ? readLive<LiveDetail>('session?' + new URLSearchParams({ id: session.id, epoch: String(session.epoch) }), signal)
@@ -113,6 +116,12 @@ function Conversation({ page, contact, session, personaName, readOnly, scopeCont
   const [failure, setFailure] = useState('');
   const setNotice = useFeedback();
   const detail = resource.data;
+  const nextSignal = () => {
+    actionController.current?.abort();
+    const controller = new AbortController();
+    actionController.current = controller;
+    return controller.signal;
+  };
   const mutate = async (payload: object) => {
     if (readOnly || !detail?.session.version || busy) throw Error('当前会话不可编辑，请刷新后重试');
     setBusy(true);
@@ -121,17 +130,21 @@ function Conversation({ page, contact, session, personaName, readOnly, scopeCont
       const result = await writeControl(memoryAction(detail, payload));
       if (result.saved === false) throw Error(resultNotice(result));
       if (alive.current) {
-        setNotice(resultNotice(result));
+        const feedback = resultFeedback(result);
+        setNotice(feedback.text, feedback.tone);
         clearLiveCache();
-        const fresh = await readLive<LiveBootstrap>('bootstrap', new AbortController().signal);
+        refreshBootstrap();
+        const signal = nextSignal();
+        const fresh = await readLive<LiveBootstrap>('bootstrap', signal);
         const next = fresh.sessions.find(item => item.id === detail.session.id);
         if (next) {
-          const updated = await readLive<LiveDetail>('session?' + new URLSearchParams({ id: next.id, epoch: String(next.epoch) }), new AbortController().signal);
-          if (alive.current) resource.setData(updated);
-        } else if (alive.current) resource.setData(null);
+          const updated = await readLive<LiveDetail>('session?' + new URLSearchParams({ id: next.id, epoch: String(next.epoch) }), signal);
+          if (alive.current && !signal.aborted) resource.setData(updated);
+        } else if (alive.current && !signal.aborted) resource.setData(null);
       }
       return result;
     } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
       if (alive.current) setFailure((error as Error).message);
       throw error;
     } finally {
@@ -142,9 +155,11 @@ function Conversation({ page, contact, session, personaName, readOnly, scopeCont
     if (detail?.nextBefore == null || busy) return;
     setBusy(true);
     try {
-      const next = await readLive<LiveDetail>('session?' + new URLSearchParams({ id: detail.session.id, epoch: String(detail.session.epoch), before: String(detail.nextBefore) }), new AbortController().signal);
-      if (alive.current) resource.setData(current => current ? mergeOlder(current, next) : current);
+      const signal = nextSignal();
+      const next = await readLive<LiveDetail>('session?' + new URLSearchParams({ id: detail.session.id, epoch: String(detail.session.epoch), before: String(detail.nextBefore) }), signal);
+      if (alive.current && !signal.aborted) resource.setData(current => current ? mergeOlder(current, next) : current);
     } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
       if (alive.current) setFailure((error as Error).message);
     } finally {
       if (alive.current) setBusy(false);

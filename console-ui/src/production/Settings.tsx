@@ -5,8 +5,8 @@ import { accountPath, nativeRequest, type AccountConfiguration } from '../api/ac
 import { clearLiveCache, type LiveBootstrap, type ModelProfiles, type ModelProfile } from '../api/live-data';
 import { useAlive, useResource } from './hooks';
 import { AdvancedSettings, initialSettings, type SettingsDraft } from './AdvancedSettings';
-import { useFeedback, Button, Dialog, Icon, Notice, Switch } from './ui';
-import { resultNotice } from './model';
+import { useFeedback, Button, Dialog, DropdownMenu, Icon, Notice, Switch } from './ui';
+import { resultFeedback } from './model';
 import type { Theme } from '../preferences';
 import './settings-fidelity.css';
 
@@ -45,17 +45,7 @@ function SettingsActions({ children, navigate }: { children?: ReactNode; navigat
 }
 
 function QuietMenu({ label, children }: { label: string; children: ReactNode }) {
-  const menu = useRef<HTMLDetailsElement>(null);
-  return <details className="quiet-menu rs-quiet-menu" ref={menu}
-    onKeyDown={event => { if (event.key === 'Escape' && menu.current) { menu.current.open = false; menu.current.querySelector('summary')?.focus(); } }}>
-    <summary aria-label={label} title={label}><Icon name="more" /></summary>
-    <div className="quiet-menu-items" onClick={event => {
-      if ((event.target as HTMLElement).closest('button:not(:disabled)') && menu.current) {
-        menu.current.open = false;
-        menu.current.querySelector('summary')?.focus();
-      }
-    }}>{children}</div>
-  </details>;
+  return <DropdownMenu label={label} className="rs-quiet-menu">{children}</DropdownMenu>;
 }
 
 function Row({ label, children, htmlFor }: { label: string; children: ReactNode; htmlFor?: string }) {
@@ -240,7 +230,8 @@ function SettingsForm({ data, tab, refresh, navigate, theme, setTheme }: Setting
         }
       }
       if (result.modelProfiles) { setProfiles(result.modelProfiles); setModelDrafts(result.modelProfiles.models); }
-      setNotice(resultNotice(result)); setAdvanced(false);
+      const fb = resultFeedback(result);
+      setNotice(fb.text, fb.tone); setAdvanced(false);
       await refresh();
       if (alive.current && accountId && credentialSaved) await credentials.refresh();
     } catch (cause) {
@@ -266,8 +257,11 @@ function SettingsForm({ data, tab, refresh, navigate, theme, setTheme }: Setting
         if (vision) setVisionModels(choices); else setModels(choices);
         setChosenModel(vision ? draft.vision.model : draft.model);
         setCatalog(vision ? 'vision' : 'reply');
-        setNotice(result.catalogUnavailable ? '模型目录暂不可用，仍可手动填写模型 ID' : '已读取模型目录；支持情况以服务端为准');
-      } else setNotice(result.description || result.reply || (result.ok ? '检查通过' : '接口已返回结果'));
+        setNotice(
+          result.catalogUnavailable ? '模型目录暂不可用，仍可手动填写模型 ID' : '已读取模型目录；支持情况以服务端为准',
+          result.catalogUnavailable ? 'warning' : 'success',
+        );
+      } else setNotice(result.description || result.reply || (result.ok ? '检查通过' : '接口已返回结果'), result.ok === false ? 'warning' : 'success');
     } catch (cause) { if (alive.current) setError(settingsError(cause)); }
     finally { saving.current = false; if (alive.current) setBusy(false); }
   }
@@ -278,7 +272,8 @@ function SettingsForm({ data, tab, refresh, navigate, theme, setTheme }: Setting
     try {
       const result = await writeControl<ModelProfiles>({ op: 'model_key', action: 'delete', keyRevision: profiles.kouri.keyRevision });
       if (!alive.current) return;
-      setProfiles(result); setApiKey(''); setClearKey(false); setNotice(resultNotice(result));
+      const fb = resultFeedback(result);
+      setProfiles(result); setApiKey(''); setClearKey(false); setNotice(fb.text, fb.tone);
       await refresh();
     } catch (cause) { if (alive.current) setError(settingsError(cause)); }
     finally { saving.current = false; if (alive.current) setBusy(false); }
@@ -326,8 +321,8 @@ function SettingsForm({ data, tab, refresh, navigate, theme, setTheme }: Setting
             <div className="rs-disclosure-body">
               <Row label="联网搜索"><Switch label="联网搜索" checked={draft.onlineLookupEnabled} disabled={disabled || !config.searchEndpoint}
                 onChange={onlineLookupEnabled => setDraft(current => ({ ...current, onlineLookupEnabled }))} /></Row>
-              <Row label="主动拉黑"><span className="rs-pending">未提供接口</span><Switch label="主动拉黑（未提供接口）" checked={false} disabled onChange={() => {}} /></Row>
-              <Row label="全局定时任务开关"><span className="rs-pending">按任务管理</span><Switch label="全局定时任务开关（按任务管理）" checked={false} disabled onChange={() => {}} /></Row>
+              <Row label="主动拉黑"><span className="rs-pending" title="当前版本暂未接入主动拉黑能力">暂未接入</span><Switch label="主动拉黑（当前版本暂未接入）" checked={false} disabled onChange={() => {}} /></Row>
+              <Row label="全局定时任务开关"><span className="rs-pending" title="请在「定时任务」页面统一管理总开关和单条任务">请前往定时任务页管理</span><Switch label="全局定时任务开关（请前往定时任务页管理）" checked={false} disabled onChange={() => {}} /></Row>
             </div>
           </details>
         </> : <form ref={form} className="rs-settings-form" onSubmit={event => { event.preventDefault(); void save('model'); }}>
@@ -347,7 +342,7 @@ function SettingsForm({ data, tab, refresh, navigate, theme, setTheme }: Setting
           <section className="rs-section"><h2>对话与理解</h2><div className="rs-model-grid">
             <ModelField label="回复模型" value={draft.model} required disabled={disabled} list={replyList}
               change={model => setDraft(current => ({ ...current, model }))} />
-            <ModelField label="回退模型" value="" disabled placeholder="当前接口未提供" />
+            <ModelField label="回退模型" value="" disabled placeholder="当前版本暂未接入" hint="当前版本暂未接入回退模型，仅使用主回复模型。" />
             <ModelField label="识图模型" value={draft.vision.model} required={baseline.vision.enabled} disabled={disabled} list={visionList}
               placeholder="输入 Kouri 识图模型 ID" change={model => setDraft(current => ({ ...current, vision: { ...current.vision, model } }))} />
             <ModelField label="提醒模型" value={baseline.model} readOnly hint="自动生成任务沿用已保存的回复模型。" />
@@ -430,7 +425,8 @@ function ManagedSetup({ tab, refresh, navigate }: SettingsProps) {
         ...(resource.data.configVersion ? { configVersion: resource.data.configVersion } : {}),
       });
       if (!alive.current) return;
-      setApiKey(''); setNotice(resultNotice(result)); clearLiveCache();
+      const fb = resultFeedback(result);
+      setApiKey(''); setNotice(fb.text, fb.tone); clearLiveCache();
       await resource.refresh();
       if (alive.current) await refresh();
     } catch (cause) { if (alive.current) setError(settingsError(cause)); }
@@ -526,8 +522,8 @@ function DataSettings({ navigate, data, unsaved }: { navigate: SettingsProps['na
         <Button disabled={busy} onClick={() => navigate('accounts')}>导入已有账号</Button>
       </QuietMenu></Row>
     </div></section>
-    <details className="rs-disclosure"><summary><span>删除所有数据</span><span className="rs-pending">未提供接口</span><Icon name="chevron" /></summary>
-      <div className="rs-disclosure-body"><Button className="danger" disabled>删除我的所有数据</Button></div>
+    <details className="rs-disclosure"><summary><span>删除所有数据</span><span className="rs-pending">暂未接入</span><Icon name="chevron" /></summary>
+      <div className="rs-disclosure-body"><Button className="danger" disabled title="当前版本暂未提供一键清空全部数据功能，可按会话逐个清空或手动清理数据目录">删除我的所有数据</Button></div>
     </details>
     {confirm && <Dialog title="归档修改并重新读取？" busy={busy} submit="归档并重新读取" onClose={() => setConfirm(false)} onSubmit={recover}>
       <p>先归档当前范围的本地副本，再读取服务端版本；待应用修改不会继续自动提交。尚未保存的页面输入不在归档中。</p><Notice error={error} />

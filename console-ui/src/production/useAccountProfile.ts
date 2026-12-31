@@ -65,15 +65,16 @@ export function useAccountProfile(selfId: string | undefined): AccountProfileSta
         return;
       }
       const rawName = matches[0].display_name;
-      const displayName = typeof rawName === 'string'
-        && Array.from(rawName).length <= 64 && !/[\u0000-\u001f\u007f]/u.test(rawName)
-        ? rawName.trim() : '';
+      const cleanedName = typeof rawName === 'string'
+        ? Array.from(rawName.replace(/[\u0000-\u001f\u007f]/gu, '').trim()).slice(0, 64).join('')
+        : '';
       setSnapshot({
         selfId,
-        profile: { selfId, ...(displayName ? { displayName } : {}) },
+        profile: { selfId, ...(cleanedName ? { displayName: cleanedName } : {}) },
         error: '',
       });
-    } catch {
+    } catch (err) {
+      console.warn('[AstraChat] Failed to read account profile:', err);
       if (alive.current && scope.current.current(ticket)) {
         setSnapshot({ selfId, profile: null, error: READ_ERROR });
       }

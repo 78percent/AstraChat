@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAccountApi } from '../api/account-scope';
-import { nativeControl, nativeErrorMessage, type NativeRuntime } from '../api/accounts';
+import { lookupNativeError, nativeControl, nativeErrorMessage, type NativeRuntime } from '../api/accounts';
+import { parseJsonSafe, resolveErrorMessage } from '../api/http';
 import { useAlive, useResource } from './hooks';
 import { runtimeView, type Launcher } from './model';
 import { useFeedback, Button, Dialog, Icon, Notice } from './ui';
@@ -9,8 +10,19 @@ export function useRuntime(runtime:NativeRuntime|null, refreshAccounts:()=>Promi
  const {accountId,writeControl}=useAccountApi();
  const load=useCallback(async(signal:AbortSignal)=>{
   if(accountId)return null;
-  const response=await fetch('/api/launcher',{headers:{'X-Console-Read':'1'},credentials:'omit',cache:'no-store',signal});
-  const data=await response.json(); if(!response.ok)throw Error(data.message||data.error||'无法连接本机启动服务');return data as Launcher;
+  let response: Response;
+  let data: Record<string, unknown> | null;
+  try {
+   response=await fetch('/api/launcher',{headers:{'X-Console-Read':'1'},credentials:'omit',cache:'no-store',signal});
+   data=await parseJsonSafe<Record<string, unknown>>(response);
+  } catch (error) {
+   if (error instanceof DOMException && error.name === 'AbortError') throw error;
+   if (error instanceof DOMException && error.name === 'TimeoutError') throw Error('请求超时，请稍后重试。');
+   throw Error('无法连接本机启动服务，请确认启动器正在运行。');
+  }
+  if(!response.ok)throw Error(resolveErrorMessage(data, lookupNativeError, '无法连接本机启动服务，请稍后重试。'));
+  if(!data)throw Error('本机启动服务返回了异常响应，请刷新重试。');
+  return data as unknown as Launcher;
  },[accountId]);
  const resource=useResource(load,accountId?0:2000),alive=useAlive();
  const [busy,setBusy]=useState(''),[operationError,setOperationError]=useState('');

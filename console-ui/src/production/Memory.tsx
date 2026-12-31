@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { LiveDetail } from '../api/live-data';
-import { groupHistory, historyPage, type HistoryRow } from '../pages/context/conversation';
+import { groupHistory, historyPage, type HistoryRow } from './conversation';
 import { Button, Dialog, Empty, Field, Icon, Notice, Switch } from './ui';
 import { ReadingSelect, type Mutation } from './ContextWorkspace';
 import './context-fidelity.css';
@@ -110,11 +110,14 @@ function useSummaryDraft(detail: LiveDetail | null) {
 
 export function CoreMemory({ detail, mutate, busy, readOnly = false }: Props) {
   const summary = useSummaryDraft(detail);
-  const [interval, setInterval] = useState(detail?.memberMemory?.settings.interval || 20);
+  const [intervalText, setIntervalText] = useState(String(detail?.memberMemory?.settings.interval ?? 20));
   const [error, setError] = useState('');
   const settings = detail?.memberMemory?.settings;
   const savedInterval = settings?.interval;
-  useEffect(() => { if (savedInterval !== undefined) setInterval(savedInterval); }, [savedInterval]);
+  useEffect(() => { if (savedInterval !== undefined) setIntervalText(String(savedInterval)); }, [savedInterval]);
+  const parsedInterval = /^\d+$/.test(intervalText.trim()) ? Number(intervalText.trim()) : Number.NaN;
+  const intervalValid = Number.isInteger(parsedInterval) && parsedInterval >= 1 && parsedInterval <= 100000;
+  const intervalDirty = !!settings && (!intervalValid || parsedInterval !== settings.interval);
   const disabled = busy || readOnly || !detail?.session.version;
   const write = async (payload: object, onSaved?: () => void) => {
     if (disabled) return;
@@ -127,8 +130,8 @@ export function CoreMemory({ detail, mutate, busy, readOnly = false }: Props) {
     <Notice error={error} />
     <div className="cx-summary-controls" role="group" aria-label="自动学习记忆条目">
       <div className="cx-summary-enable"><span>自动学习记忆条目</span><Switch className="cx-summary-switch" label="自动学习记忆条目" checked={!!settings?.enabled} disabled={!settings || disabled} onChange={enabled => void write({ action: 'member_settings', enabled, interval: settings?.interval, expectedRevision: settings?.revision })} /></div>
-      <label className="cx-summary-interval"><span>学习间隔</span><input type="number" aria-label="学习间隔（轮）" min={1} max={100000} step={1} disabled={!settings?.enabled || disabled} value={interval} onChange={event => setInterval(Number(event.target.value))} /><span>轮</span></label>
-      {settings && interval !== settings.interval && <Button icon="save" className="context-save-interval" aria-label="保存学习设置" title="保存学习设置" disabled={disabled || !Number.isInteger(interval) || interval < 1 || interval > 100000} onClick={() => void write({ action: 'member_settings', enabled: settings.enabled, interval, expectedRevision: settings.revision })} />}
+      <label className="cx-summary-interval"><span>学习间隔</span><input type="number" aria-label="学习间隔（轮）" min={1} max={100000} step={1} disabled={!settings?.enabled || disabled} value={intervalText} onChange={event => setIntervalText(event.target.value)} /><span>轮</span></label>
+      {intervalDirty && <Button icon="save" className="context-save-interval" aria-label="保存学习设置" title={intervalValid ? '保存学习设置' : '请输入 1 到 100000 之间的正整数'} disabled={disabled || !intervalValid} onClick={() => void write({ action: 'member_settings', enabled: settings.enabled, interval: parsedInterval, expectedRevision: settings.revision })} />}
     </div>
     <div className="cx-core-footer">
       <Button className="cx-summarize-button" disabled title="当前接口未提供核心记忆总结；自动学习仅更新记忆条目">立即总结</Button>

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { LiveBootstrap, ModelProfiles } from '../api/live-data';
-import { settingsValues } from '../pages/settings/form-values';
+import { settingsValues } from './form-values';
 import { Button } from './ui';
 import './settings-fidelity.css';
 
@@ -25,15 +25,30 @@ const frequencyFields: PacingField[] = [
 ];
 const generationModels = ['回复模型', '回退模型', '识图模型', '搜索模型', '提醒模型'];
 const generationNote = '生成参数沿用现有运行时设置，当前接口未提供读写。';
-const numericValue = (value: number | null) => value !== null && Number.isFinite(value) ? value : '';
+const formatNumeric = (value: number | null) => value !== null && Number.isFinite(value) ? String(value) : '';
 
 function Parameter({ label, value, min, max, step = 1, disabled, change }: {
   label: string; value: number | null; min: number; max: number; step?: number;
   disabled?: boolean; change: (value: number) => void;
 }) {
+  const [text, setText] = useState(() => formatNumeric(value));
+  useEffect(() => {
+    const parsed = text.trim() === '' ? Number.NaN : Number(text);
+    const propValid = value !== null && Number.isFinite(value);
+    if (propValid && parsed !== value) {
+      setText(String(value));
+    } else if (!propValid && text.trim() !== '' && Number.isFinite(parsed)) {
+      setText('');
+    }
+  }, [value]);
   return <label className="rs-parameter"><span>{label}</span>
     <input type="number" required min={min} max={max} step={step} disabled={disabled}
-      value={numericValue(value)} onChange={event => change(event.target.valueAsNumber)} />
+      value={text} onChange={event => {
+        const nextText = event.target.value;
+        setText(nextText);
+        const trimmed = nextText.trim();
+        change(trimmed === '' ? Number.NaN : Number(trimmed));
+      }} />
   </label>;
 }
 
@@ -85,6 +100,17 @@ export function AdvancedSettings({ value, save, close, busy, error }: {
   async function submit() {
     if (busy) return;
     const pacing = draft.pacing;
+    const activeNumbers = [
+      draft.contextLimit,
+      ...(draft.nativeReplyProbability !== null ? [draft.nativeReplyProbability] : []),
+      ...Object.entries(pacing)
+        .filter(([key]) => !(draft.aggregation.enabled && key.startsWith('first_delay')))
+        .map(([, val]) => Number(val)),
+      ...(draft.aggregation.enabled ? [draft.aggregation.quiet_seconds, draft.aggregation.max_seconds] : []),
+    ];
+    if (activeNumbers.some(num => !Number.isFinite(num))) {
+      setInvalid('请填写所有有效的数值参数'); return;
+    }
     if (Number(pacing.interval_max) < Number(pacing.interval_min)) {
       setInvalid('气泡最长间隔不能小于最短间隔'); return;
     }
@@ -119,7 +145,7 @@ export function AdvancedSettings({ value, save, close, busy, error }: {
           <p id={generationDescription} className="rs-field-note">{generationNote}</p>
         </section>
         <section className="rs-section"><h2>回复节奏</h2><div className="rs-parameter-grid">
-          <Parameter label="回复率（%）" value={draft.nativeReplyProbability === null ? null : draft.nativeReplyProbability * 100}
+          <Parameter label="回复率（%）" value={draft.nativeReplyProbability === null ? null : Math.round(draft.nativeReplyProbability * 100)}
             min={0} max={100} disabled={busy} change={next => { setInvalid(''); setDraft(current => ({ ...current, nativeReplyProbability: next / 100 })); }} />
           <Parameter label="最近对话轮数" value={draft.contextLimit} min={1} max={100} disabled={busy}
             change={next => { setInvalid(''); setDraft(current => ({ ...current, contextLimit: next })); }} />

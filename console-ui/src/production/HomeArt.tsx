@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { assetUrl } from '../api/http';
 
 const greetings = [
   { before: 5, lines: ['又熬夜了？', '还没睡呀', '这么晚还在呀'] },
@@ -10,7 +11,7 @@ const greetings = [
 ];
 const greetingKey = 'astrachat:last-home-greeting';
 const portraitKey = 'astrachat:home-portrait';
-const defaultPortrait = '/visual/home-images/plana-welcome.png';
+const defaultPortrait = assetUrl('visual/home-images/plana-welcome.png');
 const pick = (items: string[]) => items[Math.floor(Math.random() * items.length)];
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -39,11 +40,11 @@ export function HomePortrait() {
   useEffect(() => {
     mounted.current = true;
     const controller = new AbortController();
-    void fetch('/visual/home-images/manifest.json', { signal: controller.signal, credentials: 'omit', cache: 'no-store' })
+    void fetch(assetUrl('visual/home-images/manifest.json'), { signal: controller.signal, credentials: 'omit', cache: 'no-store' })
       .then(response => response.ok ? response.json() as Promise<unknown> : [])
       .then(manifest => {
         if (!mounted.current || !Array.isArray(manifest)) return;
-        const sources = [...new Set(manifest.filter((item): item is string => typeof item === 'string' && /^home-images\/[\w.-]+\.(png|webp|avif)$/i.test(item)).map(item => '/visual/' + item))];
+        const sources = [...new Set(manifest.filter((item): item is string => typeof item === 'string' && /^home-images\/[\w.-]+\.(png|webp|avif)$/i.test(item)).map(item => assetUrl('visual/' + item)))];
         if (!sources.length) return;
         let saved = '';
         try { saved = sessionStorage.getItem(portraitKey) || ''; } catch { /* Optional UI preference. */ }

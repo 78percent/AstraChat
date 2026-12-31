@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useState } from 'react';
 import { useAccountApi } from '../api/account-scope';
 import { readContacts, writeContact, type ContactChange } from './contacts';
-import { contactKey, directoryContacts, resultNotice, type Contact } from './model';
+import { contactKey, directoryContacts, resultFeedback, resultNotice, type Contact } from './model';
 import { useAlive, useResource } from './hooks';
 import type { LiveSession } from '../api/live-data';
 import { useFeedback, Button, Dialog, Field, Icon, Notice, Switch } from './ui';
@@ -25,7 +25,10 @@ export function useDirectory(sessions: LiveSession[], readOnly = false) {
       const result = await writeContact(accountId, payload);
       if (alive.current) {
         if (result.saved === false) setWriteError(resultNotice(result));
-        else setNotice(resultNotice(result));
+        else {
+          const feedback = resultFeedback(result);
+          setNotice(feedback.text, feedback.tone);
+        }
         await resource.refresh();
       }
       return result.saved !== false;
@@ -44,13 +47,18 @@ export function useDirectory(sessions: LiveSession[], readOnly = false) {
 }
 export type DirectoryState = ReturnType<typeof useDirectory>;
 
-export function ContactDirectory({ directory, selected, select, collapsed, manageContactsRequest = 0 }: {
-  directory: DirectoryState; selected: Contact | null; select: (contact: Contact) => void; collapsed: boolean; manageContactsRequest?: number;
+export function ContactDirectory({ directory, selected, select, collapsed, manageContactsRequest = 0, onManageContactsHandled }: {
+  directory: DirectoryState; selected: Contact | null; select: (contact: Contact) => void; collapsed: boolean; manageContactsRequest?: number; onManageContactsHandled?: () => void;
 }) {
   const [mode, setMode] = useState<'view' | 'listen' | 'delete'>('view');
   const [folded, setFolded] = useState<string[]>([]);
   const [manage, setManage] = useState(false);
-  useEffect(() => { if (manageContactsRequest > 0) setManage(true); }, [manageContactsRequest]);
+  useEffect(() => {
+    if (manageContactsRequest > 0) {
+      setManage(true);
+      onManageContactsHandled?.();
+    }
+  }, [manageContactsRequest, onManageContactsHandled]);
   const [remove, setRemove] = useState<Contact | null>(null);
   const counts = new Map<string, number>();
   directory.contacts.forEach(contact => counts.set(contact.name, (counts.get(contact.name) || 0) + 1));

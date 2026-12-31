@@ -1,4 +1,4 @@
-import type { LiveDetail } from "../../api/live-data";
+import type { LiveDetail } from "../api/live-data";
 
 export type HistoryRow = {
   id: string;

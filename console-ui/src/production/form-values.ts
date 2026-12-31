@@ -1,4 +1,4 @@
-import type { LiveBootstrap, ModelProfiles } from "../../api/live-data";
+import type { LiveBootstrap, ModelProfiles } from "../api/live-data";
 
 export function settingsValues(data: LiveBootstrap, profiles: ModelProfiles) {
   return {

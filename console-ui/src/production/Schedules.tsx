@@ -5,8 +5,8 @@ import utc from 'dayjs/plugin/utc';
 import { useAccountApi } from '../api/account-scope';
 import type { Features, Scheduled } from '../api/feature-types';
 import { useAlive, useResource } from './hooks';
-import { resultNotice } from './model';
-import { useFeedback, Button, Dialog, Field, Icon, Notice, Switch } from './ui';
+import { resultFeedback } from './model';
+import { useFeedback, Button, Dialog, DropdownMenu, Field, Icon, Notice, Switch } from './ui';
 import './library-fidelity.css';
 
 dayjs.extend(utc);
@@ -35,24 +35,11 @@ function ScheduleEmpty({ children }: { children: string }) {
 }
 
 function TaskActions({ task, busy, edit, detail, remove }: { task: Scheduled; busy: boolean; edit: () => void; detail: () => void; remove: () => void }) {
-  return <details className="quiet-menu" onBlur={event => {
-    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) event.currentTarget.open = false;
-  }} onKeyDown={event => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.currentTarget.open = false;
-      event.currentTarget.querySelector('summary')?.focus();
-    }
-  }}>
-    <summary aria-label={`任务操作：${taskName(task)}`} title="任务操作" aria-disabled={busy} onClick={event => { if (busy) event.preventDefault(); }}><Icon name="more" /></summary>
-    <div className="quiet-menu-items" onClick={event => {
-      if ((event.target as HTMLElement).closest('button')) event.currentTarget.closest('details')!.open = false;
-    }}>
-      <Button disabled={busy} onClick={edit}>编辑</Button>
-      <Button disabled={busy} onClick={detail}>预览消息</Button>
-      <Button className="danger" disabled={busy} onClick={remove}>删除</Button>
-    </div>
-  </details>;
+  return <DropdownMenu label={`任务操作：${taskName(task)}`} title="任务操作" disabled={busy}>
+    <Button disabled={busy} onClick={edit}>编辑</Button>
+    <Button disabled={busy} onClick={detail}>预览消息</Button>
+    <Button className="danger" disabled={busy} onClick={remove}>删除</Button>
+  </DropdownMenu>;
 }
 
 export function Schedules({ tab }: { tab: string }) {
@@ -88,7 +75,9 @@ export function Schedules({ tab }: { tab: string }) {
       const success = action.action === 'delete_task' ? '任务已删除' : action.action === 'restore_task' ? '任务已恢复' :
         action.action === 'scheduler' ? (enabled ? '定时任务已启动' : '定时任务已暂停') :
         enabled ? (result.schedulerEnabled ? '任务已启用' : '任务已保存，定时任务总开关未开启') : '任务已保存';
-      setNotice(resultNotice(result, success));
+      const fb = resultFeedback(result, success);
+      const tone = enabled && !result.schedulerEnabled && fb.tone === 'success' ? 'warning' : fb.tone;
+      setNotice(fb.text, tone);
       return true;
     } catch (e) { if (alive.current) setError((e as Error).message); return false; }
     finally { if (alive.current) setBusy(false); }

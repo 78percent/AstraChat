@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useAccountApi } from '../api/account-scope';
 import type { Entry, Features } from '../api/feature-types';
 import { useAlive, useResource } from './hooks';
-import { worldbookRequest, resultNotice, type Contact } from './model';
-import { useFeedback, Button, Dialog, Field, Icon, Notice, Switch } from './ui';
+import { worldbookRequest, resultFeedback, resultNotice, type Contact } from './model';
+import { useFeedback, Button, Dialog, DropdownMenu, Field, Icon, Notice, Switch } from './ui';
 import { ReadingSelect } from './ContextWorkspace';
 import './context-fidelity.css';
 
@@ -46,7 +46,11 @@ export function Worldbook({ contact, personaId, readOnly = false, scopeControl }
     try {
       const result = await writeControl<Features & { saved?: boolean }>(worldbookRequest(contact, personaId, resource.data.revision, entries.map(entry => ({ ...entry, keywords: entry.keywords.map(keyword => keyword.trim()).filter(Boolean) }))));
       if (result.saved === false) throw Error(resultNotice(result));
-      if (alive.current) { resource.setData(checkScope(result)); setNotice(resultNotice(result)); }
+      if (alive.current) {
+        const fb = resultFeedback(result);
+        resource.setData(checkScope(result));
+        setNotice(fb.text, fb.tone);
+      }
     } catch (failure) { if (alive.current) setError((failure as Error).message); }
     finally { if (alive.current) setBusy(false); }
   };
@@ -119,19 +123,6 @@ export function Worldbook({ contact, personaId, readOnly = false, scopeControl }
 }
 
 function WorldbookMenu({ children }: { children: ReactNode }) {
-  const ref = useRef<HTMLDetailsElement>(null);
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    const outside = (event: PointerEvent) => { if (event.target instanceof Node && !ref.current?.contains(event.target)) setOpen(false); };
-    document.addEventListener('pointerdown', outside);
-    return () => document.removeEventListener('pointerdown', outside);
-  }, [open]);
-  return <details ref={ref} className="quiet-menu" open={open} onToggle={event => setOpen(event.currentTarget.open)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false); }} onKeyDown={event => {
-    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setOpen(false); ref.current?.querySelector('summary')?.focus(); }
-  }}>
-    <summary aria-label="条目操作" aria-expanded={open}><Icon name="more" /></summary>
-    <div className="quiet-menu-items" onClick={event => { if ((event.target as HTMLElement).closest('button')) setOpen(false); }}>{children}</div>
-  </details>;
+  return <DropdownMenu label="条目操作">{children}</DropdownMenu>;
 }
 

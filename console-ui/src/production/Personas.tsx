@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAccountApi } from '../api/account-scope';
+import { assetUrl } from '../api/http';
 import type { LiveBootstrap } from '../api/live-data';
 import { useAlive, useResource } from './hooks';
 import { useFeedback, Button, Dialog, Empty, Field, Icon, Notice } from './ui';
-import { resultNotice } from './model';
+import { resultFeedback } from './model';
 import './library-fidelity.css';
 
 type Persona = { id: string; name: string; filename: string; revision: string; active: boolean };
@@ -15,8 +16,17 @@ const changed = (editor: Editor) => editor.draft.name !== editor.original.name |
 export function Personas({ data, refresh }: { data: LiveBootstrap; refresh: () => Promise<void> }) {
   const { writeControl } = useAccountApi();
   const alive = useAlive();
-  const load = useCallback(() => writeControl<{ personas: Persona[] }>({ op: 'personas' }), [writeControl, data.configVersion]);
+  const load = useCallback(() => writeControl<{ personas: Persona[] }>({ op: 'personas' }), [writeControl]);
   const resource = useResource(load);
+  useEffect(() => {
+    const onReplicaSync = () => { void resource.refresh(); };
+    window.addEventListener('console-replica-ready', onReplicaSync);
+    window.addEventListener('console-replica-replaced', onReplicaSync);
+    return () => {
+      window.removeEventListener('console-replica-ready', onReplicaSync);
+      window.removeEventListener('console-replica-replaced', onReplicaSync);
+    };
+  }, [resource.refresh]);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Editor>>({});
   const [newDraft, setNewDraft] = useState<Editor | null>(null);
@@ -114,7 +124,8 @@ export function Personas({ data, refresh }: { data: LiveBootstrap; refresh: () =
       if (!alive.current) return;
       if (selected) forgetDraft(selected.id); else setNewDraft(null);
       returnFocus.current = selected ? `library-persona-${selected.id}` : 'library-new-persona';
-      setNotice(resultNotice(result));
+      const fb = resultFeedback(result);
+      setNotice(fb.text, fb.tone);
       setEditor(null);
       await reload();
     } catch (e) { if (alive.current) setError((e as Error).message); }
@@ -133,7 +144,8 @@ export function Personas({ data, refresh }: { data: LiveBootstrap; refresh: () =
       setEditor(current => current && ({ ...current, configVersion: result.configVersion, persona: { ...selected, active: true } }));
       returnFocus.current = 'library-save-persona';
       setConfirmUse(false);
-      setNotice(resultNotice(result));
+      const fb = resultFeedback(result);
+      setNotice(fb.text, fb.tone);
       await reload();
     } catch (e) { if (alive.current) setError((e as Error).message); }
     finally { if (alive.current) setBusy(false); }
@@ -158,7 +170,8 @@ export function Personas({ data, refresh }: { data: LiveBootstrap; refresh: () =
       if (!alive.current) return;
       forgetDraft(selected.id);
       returnFocus.current = 'library-new-persona';
-      setNotice(resultNotice(result));
+      const fb = resultFeedback(result);
+      setNotice(fb.text, fb.tone);
       setRemove(false);
       setEditor(null);
       await reload();
@@ -183,7 +196,7 @@ export function Personas({ data, refresh }: { data: LiveBootstrap; refresh: () =
           return <li key={card.id}>
             <button id={`library-persona-${card.id}`} type="button" className={`folio-cover folio-${cover}`} disabled={busy} title={`编辑「${card.name}」`} onClick={() => void open(card)}>
               <span className="folio-cover-head"><span className="folio-cover-name">{card.name}</span></span>
-              <img className="folio-art" src={`/visual/ui-art/persona-${cover}.svg`} width="240" height="166" alt="" draggable="false" />
+              <img className="folio-art" src={assetUrl(`visual/ui-art/persona-${cover}.svg`)} width="240" height="166" alt="" draggable="false" />
               <span className="folio-imprint">
                 {card.active && <span><Icon name="check" />使用中</span>}
                 {drafts[card.id] && <span>有草稿</span>}
@@ -199,7 +212,7 @@ export function Personas({ data, refresh }: { data: LiveBootstrap; refresh: () =
         </div>
         <div className="folio-editor-grid">
           <button type="button" className={`folio-editor-cover folio-${style}`} disabled title="封面选择尚未接入保存接口" aria-label="角色封面，暂不支持更换">
-            <img src={`/visual/ui-art/persona-${style}.svg`} width="320" height="400" alt="角色封面" />
+            <img src={assetUrl(`visual/ui-art/persona-${style}.svg`)} width="320" height="400" alt="角色封面" />
             <span>更换封面</span>
           </button>
           <div className="folio-editor-fields">
@@ -227,7 +240,7 @@ export function Personas({ data, refresh }: { data: LiveBootstrap; refresh: () =
         </div>
       </section>}
     </div>
-    <figure className="folio-seedling" aria-hidden="true"><img src="/visual/ui-art/plana-seedling.png" alt="" draggable="false" width="180" height="180" /></figure>
+    <figure className="folio-seedling" aria-hidden="true"><img src={assetUrl('visual/ui-art/plana-seedling.png')} alt="" draggable="false" width="180" height="180" /></figure>
     {preview && editor && <Dialog className="library-dialog library-prompt-dialog" title="提示词预览" onClose={() => setPreview(false)}>
       <div className="refined-library persona-prompt-preview"><pre className="lib-prompt-preview">{editor.draft.prompt}</pre></div>
     </Dialog>}
