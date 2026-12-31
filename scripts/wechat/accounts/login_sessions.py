@@ -16,8 +16,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 HELPERS = (
-    'helper-native-42053-study', 'helper-native-42012-study',
-    'helper-native-voice-upstream', 'helper-native-upstream',
+    'helper-native-42157-study', 'helper-native-42053-study',
+    'helper-native-42012-study', 'helper-native-voice-upstream',
+    'helper-native-upstream',
 )
 REASONS = frozenset({
     'unsupported_platform', 'native_runtime_missing', 'native_helper_missing',

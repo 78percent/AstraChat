@@ -15,7 +15,12 @@ import subprocess
 import sys
 import threading
 from types import SimpleNamespace
-from scripts.wechat.native.bridge_core import WECHAT42012_COMMIT, WECHAT42053_COMMIT, VOICE_COMMITS
+from scripts.wechat.native.bridge_core import (
+    VOICE_COMMITS,
+    WECHAT42012_COMMIT,
+    WECHAT42053_COMMIT,
+    WECHAT42157_COMMIT,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +43,10 @@ WECHAT42012_DLLS = {
 WECHAT42053_DLLS = {
     "native/build_text/text_bridge.dll": (146944, "b575b7b7ef2c7e44c33a83f8d645bf450a0cafb4c3a22b71c4baa327f8990698"),
     "native/build/selftest_bridge.dll": (40960, "d7b372c9f2cf03a47f686fc739a3b5601c9ded9fb3292b18a099b9a72e8715a8"),
+}
+WECHAT42157_DLLS = {
+    "native/build_text/text_bridge.dll": (148480, "560f7b107d7e81129e0eda57e875daa5628022c76e11e89afd7221890dc83b9a"),
+    "native/build/selftest_bridge.dll": (41984, "76da5c1c23318720b6075a1f260c7fe9b10cb76d1fd25852afd7dd97ebb9ac61"),
 }
 
 
@@ -80,7 +89,9 @@ def verify_upstream(root: Path, commit=UPSTREAM_COMMIT):
         raise TransportError("upstream_root_missing")
     if commit not in (UPSTREAM_COMMIT, *VOICE_COMMITS):
         raise TransportError("unsupported_upstream_commit")
-    if commit == WECHAT42053_COMMIT:
+    if commit == WECHAT42157_COMMIT:
+        binaries = WECHAT42157_DLLS
+    elif commit == WECHAT42053_COMMIT:
         binaries = WECHAT42053_DLLS
     else:
         binaries = WECHAT42012_DLLS if commit == WECHAT42012_COMMIT else VOICE_DLLS if commit == VOICE_COMMIT else DLLS
@@ -162,12 +173,12 @@ class NativeTransport:
         try:
             def read(address, size):
                 if type(size) is not int or not 0 < size <= 1024 * 1024:
-                    raise TransportError("account_read_size_invalid")
+                    raise ValueError("account_read_size_invalid")
                 buffer = ctypes.create_string_buffer(size)
                 count = ctypes.c_size_t()
                 okay = native.K.ReadProcessMemory(handle, address, buffer, size, ctypes.byref(count))
                 if not okay or count.value != size:
-                    raise TransportError("account_read_failed")
+                    raise OSError("account_read_failed")
                 return buffer.raw
             account = self._api.account.read_current_account(read, core_base)
             if not account:
@@ -193,7 +204,9 @@ class NativeTransport:
             raise TransportError("core_module_changed")
         paths = [path, *(self.upstream / relative for relative in DLLS)]
         if full:
-            if self.commit == WECHAT42053_COMMIT:
+            if self.commit == WECHAT42157_COMMIT:
+                size, digest = (211900976, "1854c90a8a228c3f4e33b355f64e70a82c4c32d99b3dc7314418ec11a84ba7c4")
+            elif self.commit == WECHAT42053_COMMIT:
                 size, digest = (204154920, "ac6b174d98ee1b69e95c99a7a39c3197c8c167b7c6d32f5b72c7a7659c104825")
             else:
                 size, digest = ((205932072, "2b3677c3f932daaa4ef84c8b2acd0aee12cbe5a779ff9e740c370761e5c291ce")

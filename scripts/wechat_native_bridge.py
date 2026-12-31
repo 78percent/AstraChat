@@ -93,8 +93,16 @@ def single_bridge(path):
 
 
 def default_transport(settings):
-    from scripts.wechat_native_transport import NativeTransport, VOICE_COMMIT, WECHAT42012_COMMIT, WECHAT42053_COMMIT
-    if settings.upstream_commit == WECHAT42053_COMMIT:
+    from scripts.wechat_native_transport import (
+        NativeTransport,
+        VOICE_COMMIT,
+        WECHAT42012_COMMIT,
+        WECHAT42053_COMMIT,
+        WECHAT42157_COMMIT,
+    )
+    if settings.upstream_commit == WECHAT42157_COMMIT:
+        upstream = ROOT / "work/helper-native-42157-study"
+    elif settings.upstream_commit == WECHAT42053_COMMIT:
         upstream = ROOT / "work/helper-native-42053-study"
     elif settings.upstream_commit == WECHAT42012_COMMIT:
         upstream = ROOT / "work/helper-native-42012-study"
