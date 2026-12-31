@@ -23,7 +23,7 @@ from plugins.astrbot_plugin_roleplay_gateway.gate import (
 )
 from plugins.astrbot_plugin_roleplay_gateway.native_settings import settings_from_config
 from scripts.configure_gateway import (
-    ConfigurationError, atomic_replace, checked_path, read_optional, verify_read_only_guards,
+    ConfigurationError, atomic_replace, checked_path, config_lock, read_optional, verify_read_only_guards,
 )
 from scripts.wechat.native.bridge_core import BridgeError, BridgeSettings
 
@@ -190,12 +190,7 @@ def apply_plan(plan: dict) -> str:
     """
     _verify_plan_paths(plan)
     lock = _path(plan["root"], "runtime/.configure-gateway.lock")
-    try:
-        stream = lock.open("x", encoding="utf-8")
-    except FileExistsError:
-        raise ConfigurationError("configuration_locked") from None
-    try:
-        stream.close()
+    with config_lock(lock):
         _verify_snapshots(plan, [])
         changes = [item for item in plan["files"] if item[1] != item[2]]
         if not changes:
@@ -247,8 +242,6 @@ def apply_plan(plan: dict) -> str:
                 pass
             raise ConfigurationError(code) from exc
         return "applied"
-    finally:
-        lock.unlink(missing_ok=True)
 
 
 def execute(root: Path = ROOT, *, apply: bool = False) -> dict:

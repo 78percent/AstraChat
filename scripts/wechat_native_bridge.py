@@ -244,20 +244,29 @@ def run_bridge(settings, *, directory=DATA, transport_factory=default_transport,
                         report['last_check_winerror'] = code
                     sleep(delay)
 
+        permissions_stat = None
+
         def refresh_permissions():
-            nonlocal permission_revision
+            nonlocal permission_revision, permissions_stat
             if not settings.account_id or core is None:
                 return
             with core.dispatch_gate:
+                perm_path = directory / 'permissions.json'
                 try:
-                    value = json.loads((directory / 'permissions.json').read_text(encoding='utf-8-sig'))
+                    st = perm_path.stat()
+                    sig = (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
+                    if permissions_stat == sig and permission_revision:
+                        return
+                    value = json.loads(perm_path.read_text(encoding='utf-8-sig'))
                     if (value.get('account_id') != settings.account_id or value.get('session_id') != settings.session_id
                             or not isinstance(value.get('revision'), str) or not value['revision']):
                         raise ValueError()
                     candidate = BridgeSettings.parse({
                         **{key: getattr(core.settings, key) for key in core.settings.__dataclass_fields__},
                         'allowed_rooms': value['groups'], 'private_peers': value['private_ids']})
+                    permissions_stat = sig
                 except (OSError, ValueError, KeyError, TypeError):
+                    permissions_stat = None
                     core.active = False
                     raise BridgeError('permissions_unavailable') from None
                 if permission_revision != value['revision']:
@@ -296,10 +305,13 @@ def run_bridge(settings, *, directory=DATA, transport_factory=default_transport,
                 name = name.decode('utf-8', errors='replace')
             if not isinstance(name, str):
                 name = ''
-            name = ''.join(char for char in name if ord(char) >= 32).strip()[:200]
-            discovered[(kind, peer)] = {'kind': kind, 'peer_id': peer, 'source_name': name or None, 'seen_at': wall()}
-            write_status(directory / 'discovered.json', {'account_id': settings.account_id,
-                         'session_id': settings.session_id, 'conversations': list(discovered.values())})
+            name = ''.join(char for char in name if ord(char) >= 32).strip()[:200] or None
+            existing = discovered.get((kind, peer))
+            changed = existing is None or existing.get('source_name') != name
+            discovered[(kind, peer)] = {'kind': kind, 'peer_id': peer, 'source_name': name, 'seen_at': wall()}
+            if changed:
+                write_status(directory / 'discovered.json', {'account_id': settings.account_id,
+                             'session_id': settings.session_id, 'conversations': list(discovered.values())})
         try:
             save("starting", "starting")
             if stopping():
@@ -473,13 +485,15 @@ def run_bridge(settings, *, directory=DATA, transport_factory=default_transport,
                                                          audio["path"], audio["duration_ms"])
                                     else:
                                         outcome = native(transport.send, prepared.room, prepared.text)
-                            except BaseException:
+                            except BaseException as error:
                                 result = delivery_core.complete(prepared, None, transport.pid)
                                 try:
                                     send_frame(result)
                                 except Exception:
                                     pass
-                                raise BridgeError("native_send_unknown") from None
+                                if isinstance(error, (KeyboardInterrupt, SystemExit)):
+                                    raise
+                                raise BridgeError("native_send_unknown") from error
                             result = (voice.completed(prepared, outcome, transport.pid, audio)
                                       if voice_commit else delivery_core.complete(prepared, outcome, transport.pid))
                             send_frame(result)
@@ -494,9 +508,11 @@ def run_bridge(settings, *, directory=DATA, transport_factory=default_transport,
                             del pending_dispatches[request_id]
                             try:
                                 outcome = future.result()
-                            except BaseException:
+                            except BaseException as error:
                                 send_frame(delivery_core.complete(prepared, None, transport.pid))
-                                raise BridgeError('native_send_unknown') from None
+                                if isinstance(error, (KeyboardInterrupt, SystemExit)):
+                                    raise
+                                raise BridgeError('native_send_unknown') from error
                             if outcome is None:
                                 result = delivery_core.cancel_before_dispatch(prepared)
                             else:
@@ -518,7 +534,14 @@ def run_bridge(settings, *, directory=DATA, transport_factory=default_transport,
         except BridgeError as error:
             # All BridgeError values originate from static diagnostic constants here/core.
             report["reason"] = str(error)
-        except BaseException as error:
+        except KeyboardInterrupt:
+            if getattr(transport, "pending", False):
+                normal_stop = False
+                report["reason"] = "native_execution_unknown"
+            else:
+                normal_stop = True
+                report["reason"] = "stop_requested"
+        except Exception as error:
             # TransportError contains our static diagnostic codes, not remote
             # exception messages. Keep the cause so migration/runtime failures
             # are actionable instead of collapsing every disconnect to one code.

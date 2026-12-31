@@ -109,6 +109,19 @@ def upgrade_idle_server():
         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 
 
+_STARTUP_ERRORS = {
+    'console_server_project_mismatch': '当前控制台服务来自旧版本或其他项目目录。请先在原控制台停止机器人并关闭旧服务，再打开本目录的控制台。',
+    'console_upgrade_requires_stopped_robot': '控制台更新已就绪。请先在原控制台手动停止机器人，再重新打开；当前服务未被关闭。',
+    'console_python_missing': '缺少控制台所需的 Python 运行环境，请先按照说明安装本机依赖后重试。',
+    'console_server_unavailable': '本机控制台服务启动失败或未能在预期时间内响应，请检查端口 5178 是否被占用并查看日志文件。',
+    'console_server_version_mismatch': '检测到版本不匹配的控制台服务仍在运行，请先关闭旧服务后重新打开。',
+}
+
+
+def startup_error_message(code: str) -> str:
+    return _STARTUP_ERRORS.get(code, f'控制台启动失败（{code or "unknown"}），请查看日志文件后重试。')
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument('--verify-hidden', action='store_true', help='Load WebView2 without showing a window or changing robot lifecycle')
@@ -126,17 +139,9 @@ def main(argv=None):
         try:
             ensure_server()
         except RuntimeError as exc:
-            if str(exc) == 'console_server_project_mismatch' and sys.platform == 'win32':
+            if sys.platform == 'win32' and not args.verify_hidden:
                 import ctypes
-                ctypes.windll.user32.MessageBoxW(None,
-                    '当前控制台服务来自旧版本或其他项目目录。请先在原控制台停止机器人并关闭旧服务，再打开本目录的控制台。',
-                    APP_NAME, 0x40)
-                return 1
-            if str(exc) == 'console_upgrade_requires_stopped_robot' and sys.platform == 'win32':
-                import ctypes
-                ctypes.windll.user32.MessageBoxW(None,
-                    '控制台更新已就绪。请先在原控制台手动停止机器人，再重新打开；当前服务未被关闭。',
-                    APP_NAME, 0x40)
+                ctypes.windll.user32.MessageBoxW(None, startup_error_message(str(exc)), APP_NAME, 0x40)
                 return 1
             raise
         if sys.platform == 'win32':

@@ -4,9 +4,12 @@ from __future__ import annotations
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
+import logging
 from pathlib import Path
 import sys
 from urllib.parse import urlsplit
+
+logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -67,7 +70,8 @@ class PreviewHandler(SimpleHTTPRequestHandler):
                 self._json(exc.status, {'error': exc.code})
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass
-            except Exception:
+            except Exception as exc:
+                logger.warning("console GET %s failed: %s", url.path, type(exc).__name__)
                 self._json(503, {'error': 'snapshot_unavailable'})
             return
         super().do_GET()
@@ -105,7 +109,8 @@ class PreviewHandler(SimpleHTTPRequestHandler):
             self._json(400, {'error': 'invalid_request'})
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
-        except Exception:
+        except Exception as exc:
+            logger.warning("console POST %s failed: %s", self.path, type(exc).__name__)
             self._json(503, {'error': 'management_failed'})
 
     def end_headers(self):

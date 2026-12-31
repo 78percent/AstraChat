@@ -327,12 +327,11 @@ class ConfigureNativeWechatTests(unittest.TestCase):
         self.assertFalse(self.host_path.exists())
 
     def test_existing_shared_lock_and_tampered_output_path_fail_closed(self):
+        from scripts.configure_gateway import config_lock
         lock = self.root / "runtime/.configure-gateway.lock"
-        lock.write_text("another configuration operation", encoding="utf-8")
-        with self.assertRaisesRegex(configure.ConfigurationError, "configuration_locked"):
-            configure.execute(self.root, apply=True)
-        self.assertTrue(lock.exists())
-        lock.unlink()
+        with config_lock(lock):
+            with self.assertRaisesRegex(configure.ConfigurationError, "configuration_locked"):
+                configure.execute(self.root, apply=True)
         plan = configure.make_plan(self.root)
         _, before, after = plan["files"][1]
         plan["files"][1] = (self.root / "other.json", before, after)

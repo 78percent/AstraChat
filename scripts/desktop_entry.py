@@ -62,7 +62,7 @@ def resolve_project_root(project_root: str | Path | None = None) -> Path:
     for candidate in candidates:
         if (candidate / LAUNCHER).is_file():
             return candidate
-    raise EntryError("找不到本机项目目录。请使用 --project-root 指定 D 盘项目的绝对路径。")
+    raise EntryError("找不到本机项目目录。请使用 --project-root 指定本机项目的绝对路径。")
 
 
 def build_launch_command(root: Path) -> list[str]:
@@ -141,7 +141,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.help:
             show_message("AstraChat 本机控制台入口\n\n"
                          "AstraChat.exe [--project-root 项目绝对路径]\n"
-                         "默认使用构建时的 D 盘项目；不自动启动机器人或发送消息。", error=False)
+                         "默认使用构建时的本机项目目录；不自动启动机器人或发送消息。", error=False)
             return 0
         if sys.platform != "win32":
             raise EntryError("此桌面入口仅支持当前 Windows 电脑。")

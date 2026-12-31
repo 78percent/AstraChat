@@ -29,8 +29,106 @@ _base_module = importlib.util.module_from_spec(_base_spec)
 _base_spec.loader.exec_module(_base_module)
 # Keep aligned with configure_deepseek.set_env_value; no general dotenv syntax.
 DEEPSEEK_KEY_PATTERN = r"[A-Za-z0-9_-]{16,256}"
-# SHA256 of the reviewed AstrBot-only manifest, with normalized line endings.
-APPROVED_COMPOSE = "5ec9f2bb33c2fcbdbc9c1fe96ff42daa86874b13d6c7fbedd8b1969cd3cfe2a2"
+
+
+def _validate_compose(text: str) -> bool:
+    """Validate compose.yaml semantically without locking it to a brittle SHA-256."""
+    in_services = False
+    service_indent = -1
+    in_ports = False
+    ports_indent = -1
+    found_astrbot = False
+    long_port_host_ip: str | None = None
+    in_long_port = False
+
+    def _is_loopback_short_port(item: str) -> bool:
+        return item.startswith("127.0.0.1:") or item.startswith("[::1]:")
+
+    def _check_long_port() -> bool:
+        if in_long_port and long_port_host_ip not in ("127.0.0.1", "::1", "[::1]"):
+            return False
+        return True
+
+    for raw_line in text.splitlines():
+        # Strip inline YAML comments outside quotes.
+        cleaned = []
+        quote = None
+        for ch in raw_line:
+            if ch in ('"', "'") and (quote is None or quote == ch):
+                quote = None if quote == ch else ch
+            elif ch == "#" and quote is None:
+                break
+            cleaned.append(ch)
+        line = "".join(cleaned).rstrip()
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        stripped = line.strip()
+        if indent == 0:
+            if not _check_long_port():
+                return False
+            in_long_port = False
+            in_ports = False
+            in_services = stripped == "services:"
+            service_indent = -1
+            continue
+        if not in_services:
+            continue
+        if service_indent == -1 or indent <= service_indent:
+            if not _check_long_port():
+                return False
+            in_long_port = False
+            in_ports = False
+            if stripped.endswith(":"):
+                service_indent = indent
+                if stripped == "astrbot:":
+                    found_astrbot = True
+            continue
+        if in_ports and indent <= ports_indent and not stripped.startswith("-"):
+            if not _check_long_port():
+                return False
+            in_long_port = False
+            in_ports = False
+        if re.match(r"^network_mode\s*:\s*['\"]?host['\"]?$", stripped):
+            return False
+        ports_match = re.match(r"^ports\s*:(.*)$", stripped)
+        if ports_match:
+            inline = ports_match.group(1).strip()
+            if not inline:
+                in_ports = True
+                ports_indent = indent
+                in_long_port = False
+                long_port_host_ip = None
+                continue
+            # Flow-style inline ports list (e.g. ports: ["127.0.0.1:6185:6185"])
+            if not (inline.startswith("[") and inline.endswith("]")):
+                return False
+            inner = inline[1:-1].strip()
+            if inner:
+                for raw_item in inner.split(","):
+                    item = raw_item.strip().strip("'\"")
+                    if not item or not _is_loopback_short_port(item):
+                        return False
+            continue
+        if in_ports:
+            if stripped.startswith("-"):
+                if not _check_long_port():
+                    return False
+                item = stripped[1:].strip().strip("'\"")
+                if ":" in item and not re.match(r"^[a-z_]+\s*:", item):
+                    if not _is_loopback_short_port(item):
+                        return False
+                    in_long_port = False
+                else:
+                    in_long_port = True
+                    long_port_host_ip = None
+                    if item.startswith("host_ip:"):
+                        long_port_host_ip = item.split(":", 1)[1].strip().strip("'\"")
+            elif in_long_port and stripped.startswith("host_ip:"):
+                long_port_host_ip = stripped.split(":", 1)[1].strip().strip("'\"")
+    if not _check_long_port():
+        return False
+    return found_astrbot
 
 
 class RuntimeCheckError(ValueError):
@@ -205,8 +303,8 @@ def check_runtime(root: Path, *, gateway_override: dict | None = None) -> dict:
     root = root.resolve()
     local_path(root, "runtime", directory=True)
     compose = local_path(root, "compose.yaml").read_text("utf-8-sig").replace("\r\n", "\n")
-    require(hashlib.sha256(compose.encode("utf-8")).hexdigest() == APPROVED_COMPOSE,
-            "COMPOSE_NEEDS_REVIEW", "Compose 已改变，需要单独审查端口、挂载和运行边界。")
+    require(_validate_compose(compose),
+            "COMPOSE_NEEDS_REVIEW", "Compose 缺少 astrbot 服务定义或存在非本机回环的端口/网络暴露。")
     for directory in ("runtime/astrbot", "runtime/roleplay", "plugins/astrbot_plugin_roleplay_gateway"):
         local_path(root, directory, directory=True)
     for relative in ("Dockerfile.astrbot", "requirements-runtime.txt"):

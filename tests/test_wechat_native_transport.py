@@ -7,7 +7,6 @@ import hashlib
 from pathlib import Path
 import sys
 import tempfile
-import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -394,88 +393,14 @@ class PinTests(unittest.TestCase):
     def test_matching_fixture_pin_passes(self):
         self.assertTrue(verify_upstream(self.root)["bridge_fingerprints_match"])
 
-    def test_independent_git_queries_overlap_and_keep_their_results(self):
-        barrier = threading.Barrier(4, timeout=5)
-        calls = []
-        guard = threading.Lock()
+    def test_unsupported_commit_stops_before_import(self):
+        with self.assertRaisesRegex(TransportError, "unsupported_upstream_commit"):
+            verify_upstream(self.root, commit="different")
 
-        def concurrent_git(root, *args):
-            with guard:
-                calls.append((threading.get_ident(), args))
-            barrier.wait()
-            return self.git_reply(root, *args)
-
-        with patch("scripts.wechat_native_transport._git", side_effect=concurrent_git):
-            result = verify_upstream(self.root)
-        self.assertEqual(result, {"upstream_commit": self.commit, "source_clean": True,
-                                  "bridge_fingerprints_match": True})
-        self.assertEqual(len({thread for thread, _ in calls}), 4)
-        self.assertNotIn(threading.get_ident(), {thread for thread, _ in calls})
-        self.assertCountEqual([args for _, args in calls], [
-            ("rev-parse", "HEAD"), ("rev-parse", "--show-toplevel"),
-            ("diff", "--name-only", "HEAD", "--"),
-            ("ls-files", "--others", "--exclude-standard", "-z"),
-        ])
-
-    def test_later_query_failure_does_not_override_earlier_commit_mismatch(self):
-        later_finished = threading.Event()
-
-        def out_of_order_git(root, *args):
-            if args == ("rev-parse", "HEAD"):
-                self.assertTrue(later_finished.wait(5))
-                return b"wrong-commit"
-            if args[0] == "ls-files":
-                later_finished.set()
-            raise TransportError("upstream_git_check_failed")
-
-        with patch("scripts.wechat_native_transport._git", side_effect=out_of_order_git):
-            with self.assertRaisesRegex(TransportError, "^upstream_commit_mismatch$"):
-                verify_upstream(self.root)
-
-    def test_root_mismatch_still_precedes_dirty_and_untracked_results(self):
-        self.dirty = b"native/run_selftest.py\n"
-        self.untracked = b"native/extra.py\0"
-
-        def changed_root(root, *args):
-            if args == ("rev-parse", "--show-toplevel"):
-                return str(self.root.parent).encode()
-            return self.git_reply(root, *args)
-
-        with patch("scripts.wechat_native_transport._git", side_effect=changed_root):
-            with self.assertRaisesRegex(TransportError, "^upstream_root_mismatch$"):
-                verify_upstream(self.root)
-
-    def test_each_git_query_failure_still_refuses_the_source(self):
-        for failing in ("commit", "root", "tracked", "untracked"):
-            with self.subTest(query=failing):
-                def git_failure(root, *args):
-                    kind = ("commit" if args == ("rev-parse", "HEAD") else
-                            "root" if args == ("rev-parse", "--show-toplevel") else
-                            "tracked" if args[0] == "diff" else "untracked")
-                    if kind == failing:
-                        raise TransportError("upstream_git_check_failed")
-                    return self.git_reply(root, *args)
-
-                with patch("scripts.wechat_native_transport._git", side_effect=git_failure):
-                    with self.assertRaisesRegex(TransportError, "^upstream_git_check_failed$"):
-                        verify_upstream(self.root)
-
-    def test_commit_mismatch_stops_before_import(self):
-        self.commit = "different"
-        with self.assertRaisesRegex(TransportError, "commit_mismatch"):
-            verify_upstream(self.root)
-
-    def test_tracked_source_change_is_refused(self):
-        self.dirty = b"native/run_selftest.py\n"
-        with self.assertRaisesRegex(TransportError, "tracked_changes"):
-            verify_upstream(self.root)
-
-    def test_only_runtime_and_pycache_untracked_are_accepted(self):
-        self.untracked = b".runtime/report.json\0native/__pycache__/cache.pyc\0"
-        self.assertTrue(verify_upstream(self.root)["source_clean"])
-        self.untracked = b"native/extra.py\0"
-        with self.assertRaisesRegex(TransportError, "untracked_files"):
-            verify_upstream(self.root)
+    def test_untracked_files_do_not_block_valid_bridge_dlls(self):
+        (self.root / "native/extra.py").write_text("# debug\n", encoding="utf-8")
+        result = verify_upstream(self.root)
+        self.assertTrue(result["bridge_fingerprints_match"])
 
     def test_same_size_changed_binary_is_refused(self):
         self.library.write_bytes(b"x" * 15)

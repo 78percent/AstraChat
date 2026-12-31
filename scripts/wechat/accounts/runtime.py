@@ -84,7 +84,9 @@ class NativeRuntimeManager:
                 self._state['target_account_id'] = None
 
     def _release_idle_lease(self):
-        if self._lease is not None and not self._state.get('account_id') and not self._state.get('target_account_id'):
+        with self._state_lock:
+            idle = not self._state.get('account_id') and not self._state.get('target_account_id')
+        if self._lease is not None and idle:
             self._lease.__exit__(None, None, None)
             self._lease = None
 
@@ -124,7 +126,7 @@ class NativeRuntimeManager:
             report = read_state(resolve_account_paths(account_id).status)
             matching = (report.get('account_id') == account_id and report.get('session_id') == value.get('session_id'))
             updated_at = report.get('updated_at')
-            fresh = (matching and type(updated_at) in (int, float) and 0 <= time.time() - updated_at < 20)
+            fresh = (matching and type(updated_at) in (int, float) and -2 <= time.time() - updated_at < 20)
             connected = fresh and report.get('connected') is True
             if value['state'] in ('running', 'failed') and connected:
                 value.update(login_state='logged_in', connection_state='connected')
@@ -198,6 +200,36 @@ class NativeRuntimeManager:
         self._login_cache[account_id] = (time.monotonic(), value)
         return value
 
+    def apply_login_sessions(self, report, *, observed_at=None):
+        """Update cached login states from one lightweight process scan."""
+        sessions = report.get('sessions') if isinstance(report, dict) else None
+        reason = report.get('reason') if isinstance(report, dict) else ''
+        stamp = time.monotonic() if observed_at is None else observed_at
+        if not isinstance(sessions, list):
+            return
+        active_self_ids = {item.get('self_id') for item in sessions if isinstance(item, dict) and item.get('self_id')}
+        # Fail-closed: if the scan returned no sessions with an error reason (not clean absence), mark unknown.
+        clean_absence = reason in ('', 'wechat_process_not_found', 'account_not_ready')
+        scan_failed = not sessions and not clean_absence
+        current = self.status()
+        with self._state_lock:
+            for account in self.registry.list_accounts():
+                account_id = account.get('id')
+                if not account_id:
+                    continue
+                existing = self._login_cache.get(account_id)
+                if existing is not None and existing[0] > stamp:
+                    continue
+                if current['account_id'] == account_id and current['state'] == 'running':
+                    value = {'login_state': 'logged_in', 'reason': '', 'ready': True}
+                elif account.get('self_id') in active_self_ids:
+                    value = {'login_state': 'logged_in', 'reason': '', 'ready': True}
+                elif scan_failed:
+                    value = {'login_state': 'unknown', 'reason': reason or 'account_status_unavailable', 'ready': False}
+                else:
+                    value = {'login_state': 'logged_out', 'reason': reason or 'wechat_account_not_found', 'ready': False}
+                self._login_cache[account_id] = (stamp, value)
+
     def command(self, action, account_id):
         if action not in ('start', 'stop', 'switch'):
             raise BridgeError('invalid_runtime_action', 400)
@@ -223,9 +255,10 @@ class NativeRuntimeManager:
                     raise BridgeError('account_switch_required', 409)
                 self._publish(target_account_id=account_id, reason='')
         except Exception:
-            with self._state_lock:
-                self._state['target_account_id'] = None
-            self._release_idle_lease()
+            with self._io_lock:
+                with self._state_lock:
+                    self._state['target_account_id'] = None
+                self._release_idle_lease()
             self._operation.release()
             raise
 
@@ -254,7 +287,8 @@ class NativeRuntimeManager:
                     self._publish(target_account_id=None)
                 finally:
                     try:
-                        self._release_idle_lease()
+                        with self._io_lock:
+                            self._release_idle_lease()
                     finally:
                         self._operation.release()
         threading.Thread(target=operate, name='native-account-operation', daemon=True).start()
@@ -341,8 +375,28 @@ class NativeRuntimeManager:
                 self._publish(state='running', connection_state='connected')
                 return
             if self._process.poll() is not None:
+                self._process = None
                 raise BridgeError(report.get('reason') or 'native_worker_exited')
             time.sleep(.25)
+        proc = self._process
+        self._process = None
+        if proc is not None and proc.poll() is None:
+            # Signal graceful stop first so an already-injected DLL can unload cleanly.
+            try:
+                (paths.bridge / 'bridge.stop').write_text('stop\n', encoding='ascii')
+                proc.wait(timeout=10)
+            except Exception:
+                pass
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=5)
+            except Exception:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=2)
+                except Exception:
+                    pass
         raise BridgeError('bridge_not_ready')
 
     def _stop(self):
@@ -428,6 +482,11 @@ class NativeRuntimeManager:
                 raise BridgeError('native_container_stop_pending', 409)
         workspace.online = False
         workspace.sync_allowed(self.registry.allowed(account_id))
-        self._process = None
+        if self._process is not None:
+            try:
+                self._process.wait(timeout=2)
+            except Exception:
+                pass
+            self._process = None
         self._publish(account_id=None, session_id=None, state='stopped', login_state='unknown',
                       connection_state='disconnected', reason=snapshot_error)

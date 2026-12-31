@@ -56,9 +56,26 @@ class SpeechProcess:
                    str(ROOT / "scripts/wechat_speech_worker.py"), kind,
                    "--config", str(Path(config).resolve()), "--jobs", str(self.jobs),
                    "--owner", str(os.getpid())]
-        self.process = popen(command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, text=True, encoding="utf-8", bufsize=1,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        stderr_log = None
+        stderr_target = subprocess.DEVNULL
+        try:
+            log_path = ROOT / "runtime/logs" / f"speech-{kind}.log"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            stderr_log = log_path.open("ab")
+            stderr_target = stderr_log
+        except OSError:
+            stderr_log = None
+            stderr_target = subprocess.DEVNULL
+        try:
+            self.process = popen(command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=stderr_target, text=True, encoding="utf-8", bufsize=1,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        finally:
+            if stderr_log is not None:
+                try:
+                    stderr_log.close()
+                except OSError:
+                    pass
         self._reader = threading.Thread(target=self._read, daemon=True, name="speech-" + kind)
         self._reader.start()
 

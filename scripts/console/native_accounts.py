@@ -311,13 +311,16 @@ class NativeAccountsController:
                             workspace = self.workspace(account['id'])
                             if workspace.refresh():
                                 workspace.sync_allowed(self.registry.allowed(account['id']))
-                        if not self.runtime._operation.locked() and time.monotonic() - last_probe >= 15:
-                            self.runtime.probe(account['id'])
                     except Exception:
                         workspace = self._workspaces.get(account['id'])
                         if workspace is not None:
                             workspace.online = False
-                if time.monotonic() - last_probe >= 15:
+                if not self.runtime._operation.locked() and time.monotonic() - last_probe >= 15:
+                    scan_started = time.monotonic()
+                    try:
+                        self.runtime.apply_login_sessions(list_login_sessions(self.registry), observed_at=scan_started)
+                    except Exception:
+                        pass
                     last_probe = time.monotonic()
                 self.wake.wait(5)
                 self.wake.clear()

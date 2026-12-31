@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 import os
@@ -92,17 +93,55 @@ def verify_read_only_guards(plan: dict) -> None:
         raise ConfigurationError("read_only_guard_changed_since_plan") from None
 
 
+@contextmanager
+def config_lock(lock: Path):
+    """OS-enforced non-blocking file lock that auto-releases if the process crashes."""
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    stream = lock.open("a+b")
+    locked = False
+    try:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                if stream.seek(0, os.SEEK_END) == 0:
+                    stream.write(b"0")
+                    stream.flush()
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                locked = True
+            else:
+                import fcntl
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+        except OSError as exc:
+            raise ConfigurationError("configuration_locked") from exc
+        yield
+    finally:
+        if locked:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    stream.seek(0)
+                    msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+        stream.close()
+        if locked and os.name == "nt":
+            try:
+                lock.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 def apply_plan(plan: dict) -> str:
     files = plan["files"]
     changes = [item for item in files if item[1] != item[2]]
     runtime = plan["runtime"]
     lock = checked_path(runtime, ".configure-gateway.lock")
-    try:
-        stream = lock.open("x", encoding="utf-8")
-    except FileExistsError as exc:
-        raise ConfigurationError("configuration_locked") from exc
-    try:
-        stream.close()
+    with config_lock(lock):
         verify_read_only_guards(plan)
         for path, before, _ in files:
             if not path.resolve().is_relative_to(runtime.resolve()):
@@ -158,5 +197,3 @@ def apply_plan(plan: dict) -> str:
                 pass
             raise ConfigurationError(code) from exc
         return "applied"
-    finally:
-        lock.unlink(missing_ok=True)

@@ -80,7 +80,7 @@ class ConfigureGatewayTests(unittest.TestCase):
         original_open = Path.open
         lock = self.runtime / ".configure-gateway.lock"
         def mutate_before_lock(path, *args, **kwargs):
-            if path == lock and args and args[0] == "x":
+            if path == lock and args and args[0] in ("x", "a+b"):
                 inputs_path.write_bytes(changed)
             return original_open(path, *args, **kwargs)
         before = self.config_path.read_bytes()

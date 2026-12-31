@@ -516,6 +516,7 @@ class OfflineConsole:
             return self.status()
         if action == 'export':
             with self.lock:
+                self._require()
                 state = copy.deepcopy(self.state())
                 # Never put API keys into browser downloads.
                 for entry in state['queue']:

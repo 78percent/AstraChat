@@ -17,7 +17,7 @@ from urllib.parse import parse_qs
 
 from plugins.astrbot_plugin_roleplay_gateway.gate import native_group_id, native_person_id
 from plugins.astrbot_plugin_roleplay_gateway.native_settings import settings_from_config
-from scripts.configure_gateway import ConfigurationError, atomic_replace, read_optional
+from scripts.configure_gateway import ConfigurationError, atomic_replace, config_lock, read_optional
 from scripts.console_data_bridge import BridgeError
 from scripts.console_export_snapshot import CONFIG
 from scripts.paths import ROOT
@@ -299,45 +299,46 @@ class ContactsController:
 
     def _persist(self, files):
         # Guarded paired replacement plus rollback; do not clobber concurrent edits.
-        # A crash between files leaves a detectable scope mismatch, never enabled=true.
+        # Uses the shared OS advisory/mandatory lock so crashes never leave a permanent lock.
         lock = self._path("runtime/.configure-gateway.lock")
         try:
-            stream = lock.open("x", encoding="utf-8")
-        except FileExistsError:
+            cm = config_lock(lock)
+            cm.__enter__()
+        except ConfigurationError:
             raise BridgeError("configuration_locked", 409) from None
         replaced = []
         try:
-            stream.close()
-            encoded = [(path, before, (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
-                       for path, before, value in files]
-            for path, before, _ in encoded:
-                self._path(str(path.relative_to(self.root)))
-                if read_optional(path) != before:
-                    raise ConfigurationError("configuration_changed_since_plan")
-            for path, before, after in encoded:
-                if before != after:
+            try:
+                encoded = [(path, before, (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+                           for path, before, value in files]
+                for path, before, _ in encoded:
                     self._path(str(path.relative_to(self.root)))
-                    atomic_replace(path, after, before)
-                    replaced.append((path, before, after))
-            for path, _, after in encoded:
-                if read_optional(path) != after:
-                    raise ConfigurationError("configuration_changed_since_plan")
-        except Exception as exc:
-            incomplete = False
-            for path, before, after in reversed(replaced):
-                try:
-                    self._path(str(path.relative_to(self.root)))
-                    if before is None:
-                        if read_optional(path) != after:
-                            raise ConfigurationError("rollback_target_changed")
-                        path.unlink()
-                    else:
-                        atomic_replace(path, before, after)
-                except Exception:
-                    incomplete = True
-            code = "contact_save_rollback_incomplete" if incomplete else "contact_save_failed_rolled_back"
-            if not replaced and isinstance(exc, ConfigurationError):
-                code = str(exc)
-            raise BridgeError(code, 409 if isinstance(exc, ConfigurationError) else 503) from None
+                    if read_optional(path) != before:
+                        raise ConfigurationError("configuration_changed_since_plan")
+                for path, before, after in encoded:
+                    if before != after:
+                        self._path(str(path.relative_to(self.root)))
+                        atomic_replace(path, after, before)
+                        replaced.append((path, before, after))
+                for path, _, after in encoded:
+                    if read_optional(path) != after:
+                        raise ConfigurationError("configuration_changed_since_plan")
+            except Exception as exc:
+                incomplete = False
+                for path, before, after in reversed(replaced):
+                    try:
+                        self._path(str(path.relative_to(self.root)))
+                        if before is None:
+                            if read_optional(path) != after:
+                                raise ConfigurationError("rollback_target_changed")
+                            path.unlink()
+                        else:
+                            atomic_replace(path, before, after)
+                    except Exception:
+                        incomplete = True
+                code = "contact_save_rollback_incomplete" if incomplete else "contact_save_failed_rolled_back"
+                if not replaced and isinstance(exc, ConfigurationError):
+                    code = str(exc)
+                raise BridgeError(code, 409 if isinstance(exc, ConfigurationError) else 503) from None
         finally:
-            lock.unlink(missing_ok=True)
+            cm.__exit__(None, None, None)
