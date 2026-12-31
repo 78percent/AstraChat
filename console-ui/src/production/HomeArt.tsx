@@ -11,7 +11,7 @@ const greetings = [
 ];
 const greetingKey = 'astrachat:last-home-greeting';
 const portraitKey = 'astrachat:home-portrait';
-const defaultPortrait = assetUrl('visual/home-images/plana-welcome.png');
+const defaultPortrait = assetUrl('visual/home-images/plana-welcome.webp');
 const pick = (items: string[]) => items[Math.floor(Math.random() * items.length)];
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 

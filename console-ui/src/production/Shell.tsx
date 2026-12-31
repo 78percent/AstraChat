@@ -260,7 +260,7 @@ function ScopedShell({
           >
             <img
               className="brand-character"
-              src={assetUrl('visual/ui-art/brand-plana-stretch.png')}
+              src={assetUrl('visual/ui-art/brand-plana-stretch.webp')}
               alt=""
               width="48"
               height="60"

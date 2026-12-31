@@ -81,7 +81,7 @@ export function ContextWorkspace({ page, data, peerId, kind, refresh, manageCont
     <ReadingSelect label={page === 'worldbook' ? '当前角色' : '选择角色历史'} value={visiblePersona} choices={visibleRoles.map(id => [id, id === data?.persona.id ? data.persona.name : id])} onChange={setPersona} disabled={page === 'worldbook'} className="context-persona-select" />
     {page !== 'worldbook' && <button type="button" className="account-icon" aria-label="刷新会话" title="刷新会话" onClick={refresh}><Icon name="refresh" /></button>}
   </div>;
-  const illustration = page === 'memory' ? 'plana-puzzled.png' : page === 'worldbook' ? 'plana-gift.png' : 'plana-thinking.png';
+  const illustration = page === 'memory' ? 'plana-puzzled.webp' : page === 'worldbook' ? 'plana-gift.webp' : 'plana-thinking.webp';
 
   return <>
     <div className="cx-context-layout context-fidelity" data-directory-collapsed={collapsed}>

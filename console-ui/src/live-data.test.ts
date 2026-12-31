@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { clearLiveCache, readLive, mergeOlder, writeControl, type LiveBootstrap, type LiveDetail } from './live-data';
-import { memoryAction, settingsValues } from './conversation';
+import { clearLiveCache, readLive, mergeOlder, writeControl, type LiveBootstrap, type LiveDetail } from './api/live-data';
+import { memoryAction } from './production/conversation';
+import { settingsValues } from './production/form-values';
 
 afterEach(() => { clearLiveCache(); vi.unstubAllGlobals(); });
 

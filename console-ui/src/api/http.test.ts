@@ -89,9 +89,9 @@ describe('friendly error handling', () => {
 
 describe('assetUrl', () => {
   it('normalizes relative asset paths against base URL', () => {
-    expect(assetUrl('/visual/ui-art/plana-seedling.png', './')).toBe('./visual/ui-art/plana-seedling.png');
-    expect(assetUrl('visual/ui-art/plana-seedling.png', '/console/')).toBe('/console/visual/ui-art/plana-seedling.png');
-    expect(assetUrl('/visual/ui-art/plana-seedling.png', '/')).toBe('/visual/ui-art/plana-seedling.png');
+    expect(assetUrl('/visual/ui-art/plana-seedling.webp', './')).toBe('./visual/ui-art/plana-seedling.webp');
+    expect(assetUrl('visual/ui-art/plana-seedling.webp', '/console/')).toBe('/console/visual/ui-art/plana-seedling.webp');
+    expect(assetUrl('/visual/ui-art/plana-seedling.webp', '/')).toBe('/visual/ui-art/plana-seedling.webp');
   });
 });
 

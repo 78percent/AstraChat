@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { groupHistory, historyPage, memoryAction, settingsValues, type HistoryRow } from './conversation';
-import type { LiveBootstrap, LiveDetail } from './live-data';
+import { groupHistory, historyPage, memoryAction, type HistoryRow } from './production/conversation';
+import { settingsValues } from './production/form-values';
+import type { LiveBootstrap, LiveDetail } from './api/live-data';
 
 const detail = {
   session: { id: 'opaque-session', version: 'v7' },

@@ -240,7 +240,7 @@ export function Personas({ data, refresh }: { data: LiveBootstrap; refresh: () =
         </div>
       </section>}
     </div>
-    <figure className="folio-seedling" aria-hidden="true"><img src={assetUrl('visual/ui-art/plana-seedling.png')} alt="" draggable="false" width="180" height="180" /></figure>
+    <figure className="folio-seedling" aria-hidden="true"><img src={assetUrl('visual/ui-art/plana-seedling.webp')} alt="" draggable="false" width="180" height="180" /></figure>
     {preview && editor && <Dialog className="library-dialog library-prompt-dialog" title="提示词预览" onClose={() => setPreview(false)}>
       <div className="refined-library persona-prompt-preview"><pre className="lib-prompt-preview">{editor.draft.prompt}</pre></div>
     </Dialog>}

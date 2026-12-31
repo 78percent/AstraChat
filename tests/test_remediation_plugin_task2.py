@@ -66,7 +66,7 @@ class Task2MemberAndMemoryPerfTests(unittest.IsolatedAsyncioTestCase):
 
 class Task2VersionAndAlgoTests(unittest.IsolatedAsyncioTestCase):
     async def test_provider_gate_accepts_compatible_patch_versions_and_rejects_major_mismatch(self):
-        from test_provider_gate import Backend, FakeClient, FakeProvider
+        from tests.test_provider_gate import Backend, FakeClient, FakeProvider
 
         backend = Backend()
         provider = FakeProvider(backend)
